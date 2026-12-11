@@ -1,0 +1,3 @@
+{% extends "base.html" %}{% block title %}Log in — Inviteora{% endblock %}{% block content %}
+<section class="auth-wrap"><div class="auth-card"><p class="eyebrow">WELCOME BACK</p><h1>Good to see you.</h1><p class="muted">Log in to continue creating.</p>
+<form method="post">{% csrf_token %}{{ form.as_p }}<button class="button button-dark full">Log in</button></form><p class="muted small">New here? <a href="{% url 'signup' %}">Create an account</a></p></div></section>{% endblock %}

@@ -1,0 +1,907 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ studio_boot.title }} — Inviteora Design Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Caveat:wght@400;500;600;700&family=Cinzel:wght@400;500;600;700&family=Cormorant+Garamond:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,600&family=DM+Sans:ital,wght@0,400;0,500;0,600;0,700;1,400;1,700&family=Dancing+Script:wght@400;500;600;700&family=Great+Vibes&family=Hind+Vadodara:wght@400;500;600;700&family=Kalam:wght@400;700&family=Montserrat:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Gujarati:wght@400;600;700&family=Noto+Serif+Devanagari:wght@400;500;700&family=Noto+Serif+Gujarati:wght@400;500;700&family=Playfair+Display:ital,wght@0,400;0,500;0,600;0,700;1,400;1,500;1,700&family=Poppins:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Rozha+One&family=Yatra+One&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/canva_studio.css' %}">
+  {% if custom_font_faces %}
+  <style id="cs-custom-fonts">
+    {% for cf in custom_font_faces %}
+    @font-face {
+      font-family: '{{ cf.family }}';
+      src: url('{{ cf.font_file_url }}');
+      font-display: swap;
+    }
+    {% endfor %}
+  </style>
+  {% endif %}
+</head>
+<body class="studio-app">
+  {% csrf_token %}
+
+  <!-- TOP TOOLBAR -->
+  <header class="cs-topbar">
+    <div class="cs-top-left">
+      <a class="cs-brand" href="{% url 'home' %}" title="Back to Inviteora Home">
+        <span class="cs-brand-mark">i</span>
+      </a>
+      <a class="cs-nav-link" href="{% url 'template_list' %}">Gallery</a>
+      <a class="cs-nav-link" href="{% url 'my_designs' %}">My Designs</a>
+      <span class="cs-sep"></span>
+      <input id="cs-project-name" class="cs-title-input" type="text" value="{{ studio_boot.title }}" aria-label="Project name">
+      <button type="button" id="cs-btn-resize" class="cs-tool-btn" title="Resize Design">
+        Resize <small id="cs-size-badge">{{ studio_boot.width }}&times;{{ studio_boot.height }}</small>
+      </button>
+    </div>
+
+    <div class="cs-top-center">
+      <button type="button" id="cs-btn-undo" class="cs-icon-btn" title="Undo (Ctrl+Z)" disabled>&#8630; Undo</button>
+      <button type="button" id="cs-btn-redo" class="cs-icon-btn" title="Redo (Ctrl+Y)" disabled>&#8631; Redo</button>
+      <span class="cs-sep"></span>
+      <button type="button" id="cs-btn-pan" class="cs-icon-btn" title="Pan Workspace (or hold Space)">&#9995; Pan</button>
+      <button type="button" id="cs-btn-zoom-out" class="cs-icon-btn" title="Zoom Out">&minus;</button>
+      <span id="cs-zoom-label" class="cs-zoom-pill">100%</span>
+      <button type="button" id="cs-btn-zoom-in" class="cs-icon-btn" title="Zoom In">+</button>
+      <button type="button" id="cs-btn-zoom-fit" class="cs-icon-btn" title="Fit Canvas">Fit</button>
+    </div>
+
+    <div class="cs-top-right">
+      <span id="cs-save-status" class="cs-save-pill">Ready</span>
+      <button type="button" id="cs-btn-save" class="cs-btn cs-btn-outline" title="Save (Ctrl+S)">Save</button>
+      <button type="button" id="cs-btn-save-new" class="cs-btn cs-btn-outline" title="Save as New Design">Save New</button>
+      {% if studio_boot.is_staff %}
+        <button type="button" id="cs-btn-save-template" class="cs-btn cs-btn-outline" title="Publish as Public Template (Admin Only)">{% if studio_boot.admin_builder_mode %}Save / Publish Template{% else %}Save as Template{% endif %}</button>
+      {% endif %}
+      <div class="cs-download-wrap">
+        <button type="button" id="cs-btn-download-menu" class="cs-btn cs-btn-dark">Download &#9662;</button>
+        <div id="cs-download-menu" class="cs-dropdown" hidden>
+          <button type="button" data-export="png"><strong>PNG</strong> <span>High-Res Transparent / Print (3x)</span></button>
+          <button type="button" data-export="jpg"><strong>JPG</strong> <span>Crisp Shareable Image (3x)</span></button>
+          <button type="button" data-export="pdf"><strong>PDF</strong> <span>Print-Ready Document (All Pages)</span></button>
+        </div>
+      </div>
+      <button type="button" id="cs-btn-share" class="cs-btn cs-btn-gold">Share</button>
+    </div>
+  </header>
+
+  {% if studio_boot.admin_builder_mode %}
+  <div id="cs-admin-builder-bar" class="cs-builder-bar">
+    <div class="cs-builder-badge">Admin Template Builder</div>
+    <div class="cs-builder-steps">
+      <button type="button" class="cs-bstep" data-bstep="upload">1. Upload Original</button>
+      <button type="button" class="cs-bstep" data-bstep="size">2. Canvas Size</button>
+      <button type="button" class="cs-bstep" data-bstep="bg">3. Background</button>
+      <button type="button" class="cs-bstep" data-bstep="text">4. Text Layers</button>
+      <button type="button" class="cs-bstep" data-bstep="photo">5. Photo Placeholders</button>
+      <button type="button" class="cs-bstep" data-bstep="decor">6. Decor Elements</button>
+      <button type="button" class="cs-bstep" data-bstep="layers">7. Arrange Layers</button>
+      <button type="button" class="cs-bstep cs-bstep-save" data-bstep="draft">8. Save Draft</button>
+      <button type="button" class="cs-bstep cs-bstep-pub" data-bstep="publish">9. Publish</button>
+    </div>
+    <a class="cs-builder-back" href="{% url 'admin:admin_templates_hub' %}">&larr; Admin Hub</a>
+  </div>
+  {% endif %}
+
+  <!-- MAIN WORKSPACE SHELL -->
+  <div class="cs-shell">
+    <!-- LEFT VERTICAL SIDEBAR (12 SECTIONS) -->
+    <aside class="cs-rail" aria-label="Design Tools">
+      <button type="button" class="cs-rail-btn active" data-rail="design">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="8" height="8" rx="1.5"/><rect x="13" y="3" width="8" height="12" rx="1.5"/><rect x="3" y="13" width="8" height="8" rx="1.5"/><rect x="13" y="17" width="8" height="4" rx="1.5"/></svg>
+        <span>Design</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="templates">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>
+        <span>Templates</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="elements">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="8" cy="8" r="4"/><polygon points="16,4 21,12 11,12"/><rect x="12" y="14" width="8" height="7" rx="1.5"/><path d="M4 16l4-3 4 3v5H4z"/></svg>
+        <span>Elements</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="text">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M12 6v13M8 19h8"/></svg>
+        <span>Text</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="photos">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="8.5" cy="9.5" r="1.5"/><path d="M21 16l-5-5-5 5-3-3-5 5"/></svg>
+        <span>Photos</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="uploads">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 16V4M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 002 2h12a2 2 0 002-2v-2"/></svg>
+        <span>Uploads</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="backgrounds">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M3 14l6-6 4 4 4-4 4 4"/></svg>
+        <span>Backgrounds</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="frames">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/><path d="M7 17l3.5-4 3 3 2.5-2.5L17 17"/><circle cx="9.5" cy="9.5" r="1.2"/></svg>
+        <span>Frames</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="shapes">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><polygon points="12,3 21,19 3,19"/></svg>
+        <span>Shapes</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="stickers">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M12 3l2.6 5.3 5.9.9-4.2 4.1 1 5.8-5.3-2.8-5.3 2.8 1-5.8-4.2-4.1 5.9-.9z"/></svg>
+        <span>Stickers</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="graphics">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M5 19c4-1 7-4 8-8 1-4 4-6 6-6-1 3-3 6-6 7 3 1 5 3 5 7-3 0-6-1-7-4-1 3-3 4-6 4z"/></svg>
+        <span>Graphics</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="convert">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 7V4h3M20 7V4h-3M4 17v3h3M20 17v3h-3"/><rect x="7" y="8" width="10" height="8" rx="1.5"/><path d="M9.5 12h5"/></svg>
+        <span>Convert</span>
+      </button>
+      <button type="button" class="cs-rail-btn" data-rail="mydesigns">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/></svg>
+        <span>My Designs</span>
+      </button>
+    </aside>
+
+    <!-- LEFT EXPANDABLE PANEL -->
+    <section id="cs-drawer" class="cs-drawer">
+      <div class="cs-drawer-head">
+        <h2 id="cs-drawer-title">Design</h2>
+        <button type="button" id="cs-drawer-close" class="cs-drawer-close" title="Collapse Panel">&lsaquo;</button>
+      </div>
+
+      <!-- 1. DESIGN PANEL -->
+      <div class="cs-panel" data-panel="design">
+        <p class="cs-hint">Start from scratch or switch invitation dimensions anytime with Canva-style Smart Resize.</p>
+        <button type="button" id="cs-btn-new-blank" class="cs-btn cs-btn-dark full">New Blank Canvas</button>
+        <div class="cs-subhead">INVITATION &amp; SOCIAL SIZES</div>
+        <div class="cs-size-list">
+          {% for sp in size_presets %}
+            <button type="button" class="cs-size-card" data-preset-name="{{ sp.name }}" data-preset-w="{{ sp.width }}" data-preset-h="{{ sp.height }}">
+              <strong>{{ sp.name }}</strong>
+              <small>{{ sp.label }}</small>
+            </button>
+          {% endfor %}
+        </div>
+        <div class="cs-subhead">CUSTOM DIMENSIONS (PX)</div>
+        <div class="cs-row-2">
+          <input id="cs-custom-w" type="number" min="120" max="4000" value="{{ studio_boot.width }}" placeholder="Width" aria-label="Custom width in pixels">
+          <input id="cs-custom-h" type="number" min="120" max="4000" value="{{ studio_boot.height }}" placeholder="Height" aria-label="Custom height in pixels">
+        </div>
+        <div class="cs-row-2">
+          <button type="button" id="cs-custom-swap" class="cs-btn cs-btn-outline" title="Swap width and height">&#8644; Swap</button>
+          <button type="button" id="cs-btn-apply-custom-size" class="cs-btn cs-btn-dark">Smart Resize &rarr;</button>
+        </div>
+      </div>
+
+      <!-- 2. TEMPLATES PANEL -->
+      <div class="cs-panel" data-panel="templates" hidden>
+        <div class="cs-search-wrap">
+          <input id="cs-tpl-search" type="search" placeholder="Search wedding, haldi, baby, gold...">
+        </div>
+        <div class="cs-chip-scroll">
+          <select id="cs-tpl-cat" class="cs-select">
+            <option value="all">All Categories</option>
+            {% for tc in template_categories %}
+              <option value="{{ tc.slug }}">{{ tc.name }}</option>
+            {% endfor %}
+          </select>
+          <select id="cs-tpl-filter" class="cs-select">
+            <option value="all">All</option>
+            <option value="featured">Featured</option>
+            <option value="trending">Trending</option>
+            <option value="new">New</option>
+            <option value="free">Free</option>
+            <option value="premium">Premium</option>
+            <option value="favorites">Favorites</option>
+          </select>
+        </div>
+        <div class="cs-row-2">
+          <select id="cs-tpl-orient" class="cs-select">
+            <option value="all">All Sizes</option>
+            <option value="portrait">Portrait</option>
+            <option value="landscape">Landscape</option>
+            <option value="square">Square</option>
+          </select>
+          <select id="cs-tpl-sort" class="cs-select">
+            <option value="featured">Sort: Featured</option>
+            <option value="trending">Sort: Trending</option>
+            <option value="newest">Sort: Newest</option>
+            <option value="free">Sort: Free First</option>
+            <option value="name">Sort: A–Z</option>
+          </select>
+        </div>
+        <div id="cs-tpl-grid" class="cs-tpl-cards"></div>
+      </div>
+
+      <!-- 3. SEARCHABLE ELEMENTS PANEL -->
+      <div class="cs-panel" data-panel="elements" hidden>
+        <div class="cs-search-wrap cs-search-clearable">
+          <input id="cs-el-search" type="search" placeholder="Search elements...">
+          <button type="button" id="cs-el-clear" class="cs-search-clear" title="Clear search" aria-label="Clear search" hidden>&times;</button>
+        </div>
+
+        <div class="cs-subhead">POPULAR SEARCHES</div>
+        <div class="cs-quick-tags" id="cs-el-popular">
+          <button type="button" data-q="Flower">Flower</button>
+          <button type="button" data-q="Baby">Baby</button>
+          <button type="button" data-q="Mehndi">Mehndi</button>
+          <button type="button" data-q="Mandap">Mandap</button>
+          <button type="button" data-q="Cradle">Cradle</button>
+          <button type="button" data-q="Ganesha">Ganesha</button>
+          <button type="button" data-q="Marigold">Marigold</button>
+          <button type="button" data-q="Peacock">Peacock</button>
+          <button type="button" data-q="ફૂલ">ફૂલ</button>
+          <button type="button" data-q="झूला">झूला</button>
+        </div>
+
+        <div class="cs-subhead">CATEGORIES</div>
+        <div class="cs-row-2">
+          <select id="cs-el-cat" class="cs-select" aria-label="Filter by category">
+            <option value="all">All Categories</option>
+            {% for dc in design_categories %}
+              <option value="{{ dc.slug }}">{{ dc.name }}</option>
+            {% endfor %}
+          </select>
+          <select id="cs-el-premium" class="cs-select" aria-label="Filter by price">
+            <option value="all">Free &amp; Pro</option>
+            <option value="free">Free Only</option>
+            <option value="premium">Premium</option>
+          </select>
+        </div>
+        <div class="cs-quick-tags cs-cat-pills" id="cs-el-tags">
+          <button type="button" class="active" data-cat="all">All</button>
+          {% for dc in design_categories %}
+            <button type="button" data-cat="{{ dc.slug }}">{{ dc.name }}</button>
+          {% endfor %}
+        </div>
+
+        <div id="cs-el-subcat-wrap" hidden>
+          <div class="cs-subhead">SUBCATEGORIES</div>
+          <select id="cs-el-subcat" class="cs-select" aria-label="Filter by subcategory">
+            <option value="all">All Subcategories</option>
+          </select>
+          <div class="cs-quick-tags cs-subcat-pills" id="cs-el-subcat-chips"></div>
+        </div>
+
+        <div id="cs-el-recent-wrap" hidden>
+          <div class="cs-subhead-row">
+            <span class="cs-subhead">RECENTLY USED</span>
+            <button type="button" id="cs-el-recent-clear" class="cs-mini-link">Clear</button>
+          </div>
+          <div id="cs-el-recent-grid" class="cs-thumb-grid-3"></div>
+        </div>
+
+        <div id="cs-el-trending-wrap" hidden>
+          <div class="cs-subhead">TRENDING ELEMENTS</div>
+          <div id="cs-el-trending-grid" class="cs-thumb-grid-3"></div>
+        </div>
+
+        <div class="cs-subhead-row">
+          <span class="cs-subhead" id="cs-el-results-label">ALL ELEMENTS</span>
+          <small id="cs-el-count" class="cs-hint"></small>
+        </div>
+        <div id="cs-el-grid" class="cs-thumb-grid-3"></div>
+        <button type="button" id="cs-el-more" class="cs-btn cs-btn-outline full" hidden>Load More</button>
+      </div>
+
+      <!-- 4. PROFESSIONAL TEXT PANEL -->
+      <div class="cs-panel" data-panel="text" hidden>
+        <button type="button" class="cs-text-preset heading" data-add-text="heading">Add a Heading</button>
+        <button type="button" class="cs-text-preset subheading" data-add-text="subheading">Add a Subheading</button>
+        <button type="button" class="cs-text-preset body" data-add-text="body">Add body text</button>
+        <button type="button" class="cs-text-preset custom" data-add-text="custom">Add Custom Script / Callout</button>
+
+        <div class="cs-subhead">WEDDING &amp; INVITATION LAYERS</div>
+        <div class="cs-quick-tags cs-wedding-presets">
+          <button type="button" data-add-wedding-layer="heading">+ Heading</button>
+          <button type="button" data-add-wedding-layer="groom">+ Groom Name</button>
+          <button type="button" data-add-wedding-layer="bride">+ Bride Name</button>
+          <button type="button" data-add-wedding-layer="date">+ Wedding Date</button>
+          <button type="button" data-add-wedding-layer="time">+ Wedding Time</button>
+          <button type="button" data-add-wedding-layer="venue">+ Venue</button>
+          <button type="button" data-add-wedding-layer="family">+ Family Names</button>
+          <button type="button" data-add-wedding-layer="message">+ Message</button>
+          <button type="button" data-add-wedding-layer="photo">+ Couple Photo</button>
+        </div>
+
+        <div class="cs-subhead">GUJARATI INVITATION TEXT</div>
+        <div class="cs-unicode-presets">
+          <button type="button" data-add-unicode="|| શ્રી ગણેશાય નમઃ ||" data-font="Noto Serif Gujarati">|| શ્રી ગણેશાય નમઃ ||</button>
+          <button type="button" data-add-unicode="શુભ લગ્ન કંકોત્રી" data-font="Noto Sans Gujarati">શુભ લગ્ન કંકોત્રી</button>
+          <button type="button" data-add-unicode="આપશ્રીની ઉપસ્થિતિ અમારા પ્રસંગની શોભા વધારશે." data-font="Hind Vadodara">આપશ્રીની ઉપસ્થિતિ...</button>
+        </div>
+
+        <div class="cs-subhead">HINDI INVITATION TEXT</div>
+        <div class="cs-unicode-presets">
+          <button type="button" data-add-unicode="|| श्री गणेशाय नमः ||" data-font="Noto Serif Devanagari">|| श्री गणेशाय नमः ||</button>
+          <button type="button" data-add-unicode="शुभ विवाह निमंत्रण" data-font="Noto Sans Devanagari">शुभ विवाह निमंत्रण</button>
+          <button type="button" data-add-unicode="हल्दी एवं मेहँदी समारोह" data-font="Kalam">हल्दी एवं मेहँदी समारोह</button>
+        </div>
+
+        <div class="cs-subhead">BROWSE FONT CATEGORIES</div>
+        <select id="cs-font-cat-filter" class="cs-select">
+          <option value="all">All Font Styles</option>
+          {% for fval, flabel in font_categories %}
+            <option value="{{ fval }}">{{ flabel }}</option>
+          {% endfor %}
+        </select>
+        <div id="cs-font-browser" class="cs-font-list">
+          {% for f in fonts %}
+            <button type="button" class="cs-font-item" data-font-cat="{{ f.category }}" data-font-family="{{ f.family }}" data-sample="{{ f.sample_text }}" style="font-family:'{{ f.family }}',sans-serif">
+              <span>{{ f.name }}</span>
+              <small>{{ f.sample_text }}</small>
+            </button>
+          {% endfor %}
+        </div>
+      </div>
+
+      <!-- 5. PHOTOS & ILLUSTRATIONS PANEL -->
+      <div class="cs-panel" data-panel="photos" hidden>
+        <div class="cs-search-wrap">
+          <input id="cs-photo-search" type="search" placeholder="Search couple, baby, cradle, car, diya...">
+        </div>
+        <p class="cs-hint">Click to add or drag directly onto any Photo Frame.</p>
+        <div id="cs-photo-grid" class="cs-thumb-grid-2"></div>
+      </div>
+
+      <!-- 6. UPLOADS PANEL -->
+      <div class="cs-panel" data-panel="uploads" hidden>
+        <form id="cs-upload-form" class="cs-upload-box">
+          <label class="cs-subhead" for="cs-upload-kind">UPLOAD CATEGORY</label>
+          <select id="cs-upload-kind" name="asset_kind" class="cs-select">
+            <option value="photo">Photo</option>
+            <option value="logo">Logo</option>
+            <option value="graphic">Decorative Graphic</option>
+            <option value="background">Custom Background</option>
+          </select>
+          <label class="cs-upload-drop" for="cs-upload-file">
+            <strong>Upload JPG, PNG, SVG, WebP</strong>
+            <span>Max 8 MB &middot; Saved to My Uploads</span>
+          </label>
+          <input id="cs-upload-file" type="file" name="file" accept=".jpg,.jpeg,.png,.svg,.webp,image/*" hidden>
+        </form>
+        <div id="cs-upload-msg" class="cs-hint"></div>
+        <div class="cs-subhead">MY UPLOADS (REUSABLE)</div>
+        <div id="cs-uploads-grid" class="cs-thumb-grid-2"></div>
+      </div>
+
+      <!-- 7. BACKGROUNDS PANEL -->
+      <div class="cs-panel" data-panel="backgrounds" hidden>
+        <div class="cs-search-wrap">
+          <input id="cs-bg-search" type="search" placeholder="Search floral, watercolor, traditional, minimal, texture...">
+        </div>
+        <div class="cs-bg-color-bar">
+          <label>SOLID COLOR</label>
+          <input id="cs-bg-color-picker" type="color" value="#ffffff">
+        </div>
+        <div class="cs-bg-swatches" id="cs-bg-swatches">
+          <button type="button" data-solid-bg="#ffffff" style="background:#ffffff" title="White"></button>
+          <button type="button" data-solid-bg="#fbf6ee" style="background:#fbf6ee" title="Ivory"></button>
+          <button type="button" data-solid-bg="#fdf0f3" style="background:#fdf0f3" title="Blush"></button>
+          <button type="button" data-solid-bg="#fff2be" style="background:#fff2be" title="Turmeric"></button>
+          <button type="button" data-solid-bg="#e9f5db" style="background:#e9f5db" title="Sage Mint"></button>
+          <button type="button" data-solid-bg="#eef5fc" style="background:#eef5fc" title="Sky Blue"></button>
+          <button type="button" data-solid-bg="#5c0a14" style="background:#5c0a14" title="Royal Crimson"></button>
+          <button type="button" data-solid-bg="#0d3b2e" style="background:#0d3b2e" title="Emerald"></button>
+          <button type="button" data-solid-bg="#261036" style="background:#261036" title="Royal Plum"></button>
+          <button type="button" data-solid-bg="#1b1714" style="background:#1b1714" title="Midnight"></button>
+        </div>
+
+        <div class="cs-subhead">GRADIENT BACKGROUNDS</div>
+        <div class="cs-grad-grid" id="cs-bg-gradients">
+          <button type="button" data-grad="champagne" data-c1="#fffaf0" data-c2="#ead2a8" style="background:linear-gradient(135deg,#fffaf0,#ead2a8)" title="Champagne Gold">Champagne</button>
+          <button type="button" data-grad="blush" data-c1="#fff5f7" data-c2="#f6cbd9" style="background:linear-gradient(135deg,#fff5f7,#f6cbd9)" title="Blush Rose">Blush Rose</button>
+          <button type="button" data-grad="crimson" data-c1="#7d141d" data-c2="#3d050c" style="background:linear-gradient(135deg,#7d141d,#3d050c);color:#fff" title="Royal Velvet">Royal Velvet</button>
+          <button type="button" data-grad="haldi" data-c1="#fff9d6" data-c2="#ffd466" style="background:linear-gradient(135deg,#fff9d6,#ffd466)" title="Turmeric Glow">Turmeric</button>
+          <button type="button" data-grad="sage" data-c1="#f4faee" data-c2="#c9e2b3" style="background:linear-gradient(135deg,#f4faee,#c9e2b3)" title="Botanical Mint">Mint</button>
+          <button type="button" data-grad="plum" data-c1="#3c1a5b" data-c2="#170826" style="background:linear-gradient(135deg,#3c1a5b,#170826);color:#fff" title="Twilight Plum">Twilight</button>
+        </div>
+
+        <div class="cs-subhead">UPLOAD BACKGROUND IMAGE</div>
+        <label class="cs-btn cs-btn-outline full" for="cs-bg-upload-file" style="text-align:center;cursor:pointer;display:block;">
+          + Upload Background Photo
+        </label>
+        <input id="cs-bg-upload-file" type="file" accept=".jpg,.jpeg,.png,.svg,.webp,image/*" hidden>
+
+        <div class="cs-subhead">BACKGROUND COLLECTIONS</div>
+        <div class="cs-quick-tags" id="cs-bg-tags">
+          <button type="button" class="active" data-bg-q="">All</button>
+          <button type="button" data-bg-q="floral">Floral</button>
+          <button type="button" data-bg-q="traditional">Traditional</button>
+          <button type="button" data-bg-q="minimal">Minimal</button>
+          <button type="button" data-bg-q="texture">Textures</button>
+        </div>
+        <div id="cs-bg-grid" class="cs-thumb-grid-2"></div>
+      </div>
+
+      <!-- 8. FRAMES PANEL -->
+      <div class="cs-panel" data-panel="frames" hidden>
+        <p class="cs-hint">Add a frame, then drag any photo or upload onto the frame (or click a photo while the frame is selected).</p>
+        <div id="cs-frames-grid" class="cs-thumb-grid-2"></div>
+      </div>
+
+      <!-- 9. SHAPES PANEL -->
+      <div class="cs-panel" data-panel="shapes" hidden>
+        <p class="cs-hint">Click or drag any shape onto the canvas.</p>
+        <div id="cs-shapes-grid" class="cs-thumb-grid-3">
+          <button type="button" class="cs-shape-btn" data-shape="rect" draggable="true"><span>&#9634;</span><small>Rectangle</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="rounded" draggable="true"><span>&#9635;</span><small>Rounded</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="circle" draggable="true"><span>&#9711;</span><small>Circle</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="ellipse" draggable="true"><span>&#11053;</span><small>Oval</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="triangle" draggable="true"><span>&#9651;</span><small>Triangle</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="star" draggable="true"><span>&#9734;</span><small>Star</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="diamond" draggable="true"><span>&#9671;</span><small>Diamond</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="hexagon" draggable="true"><span>&#11041;</span><small>Hexagon</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="heart" draggable="true"><span>&#9825;</span><small>Heart</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="arch" draggable="true"><span>&#8978;</span><small>Arch</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="line" draggable="true"><span>&#9472;</span><small>Gold Line</small></button>
+          <button type="button" class="cs-shape-btn" data-shape="dashed" draggable="true"><span>&#9480;</span><small>Dashed Line</small></button>
+        </div>
+      </div>
+
+      <!-- 10. STICKERS PANEL -->
+      <div class="cs-panel" data-panel="stickers" hidden>
+        <div class="cs-search-wrap">
+          <input id="cs-sticker-search" type="search" placeholder="Search heart, star, confetti, balloons...">
+        </div>
+        <div id="cs-sticker-grid" class="cs-thumb-grid-3"></div>
+      </div>
+
+      <!-- 11. GRAPHICS PANEL -->
+      <div class="cs-panel" data-panel="graphics" hidden>
+        <div class="cs-search-wrap">
+          <input id="cs-graphic-search" type="search" placeholder="Search royal arch, border, palace...">
+        </div>
+        <div id="cs-graphic-grid" class="cs-thumb-grid-2"></div>
+      </div>
+
+      <!-- 12. CONVERT FLATTENED DESIGN PANEL (OCR + MANUAL REGIONS + PHOTO EXTRACTION) -->
+      <div class="cs-panel" data-panel="convert" hidden>
+        <div class="cs-convert-note">
+          <strong>Convert Flattened JPG/PNG to Editable</strong>
+          <p class="cs-hint">OCR detects printed text regions automatically as a starting point. Decorative calligraphy and photos can be manually selected, covered, extracted, or replaced while keeping your original image intact.</p>
+        </div>
+
+        <label class="cs-btn cs-btn-outline full" for="cs-convert-upload-file" style="text-align:center;cursor:pointer;display:block;">
+          + Upload Flattened JPG / PNG Design
+        </label>
+        <input id="cs-convert-upload-file" type="file" accept=".jpg,.jpeg,.png,.webp,image/*" hidden>
+
+        <div class="cs-row-2">
+          <button type="button" id="cs-ocr-detect-btn" class="cs-btn cs-btn-dark">1. Detect Text (OCR)</button>
+          <button type="button" id="cs-toggle-original-btn" class="cs-btn cs-btn-outline" title="Show/Hide Original Flattened Image">Toggle Original</button>
+        </div>
+
+        <div class="cs-subhead">MANUAL REGION TOOLS</div>
+        <div class="cs-row-2">
+          <button type="button" id="cs-draw-text-region" class="cs-btn cs-btn-outline">+ Mark Text Box</button>
+          <button type="button" id="cs-draw-photo-region" class="cs-btn cs-btn-outline">+ Extract Photo</button>
+        </div>
+        <div class="cs-row-2">
+          <button type="button" id="cs-draw-erase-region" class="cs-btn cs-btn-outline">+ Erase / Cover Area</button>
+          <button type="button" id="cs-clear-region-boxes" class="cs-btn cs-btn-outline">Clear Overlays</button>
+        </div>
+        <div id="cs-draw-mode-hint" class="cs-hint" style="color:#7c3aed;font-weight:600;" hidden></div>
+
+        <label class="cs-lbl">Cover Original Text Method</label>
+        <select id="cs-ocr-cover-mode" class="cs-select">
+          <option value="inpaint">Smart Paper Match (Non-destructive Inpaint)</option>
+          <option value="solid">Solid Background Color Patch</option>
+          <option value="none">Do Not Cover (Overlay Text Only)</option>
+        </select>
+
+        <div class="cs-subhead-row">
+          <span class="cs-subhead">DETECTED &amp; MANUAL REGIONS</span>
+          <small id="cs-ocr-count" class="cs-hint">0 regions</small>
+        </div>
+        <div class="cs-row-2">
+          <button type="button" id="cs-ocr-select-all" class="cs-btn cs-btn-outline cs-xs">Check All</button>
+          <button type="button" id="cs-ocr-convert-selected" class="cs-btn cs-btn-gold cs-xs">Convert Checked &rarr;</button>
+        </div>
+        <div id="cs-ocr-region-list" class="cs-ocr-list">
+          <p class="cs-hint">Click <b>Detect Text (OCR)</b> or use <b>+ Mark Text Box</b> to select regions on your design.</p>
+        </div>
+      </div>
+
+      <!-- 13. MY DESIGNS PANEL -->
+      <div class="cs-panel" data-panel="mydesigns" hidden>
+        <button type="button" id="cs-refresh-designs" class="cs-btn cs-btn-outline full">Refresh My Designs</button>
+        <div id="cs-mydesigns-list" class="cs-mydesigns-list"></div>
+      </div>
+    </section>
+
+    <!-- CENTER WORKSPACE -->
+    <main id="cs-workspace" class="cs-workspace">
+      <div id="cs-toast" class="cs-toast" role="status" hidden></div>
+      <div id="cs-flattened-banner" class="cs-flattened-banner" hidden>
+        <div>
+          <strong>Flattened JPG/PNG Template</strong>
+          <span>Original design preserved intact. Detect text regions with OCR or add editable layers without overwriting the original.</span>
+        </div>
+        <div class="cs-flattened-actions">
+          <button type="button" id="cs-banner-convert-btn" class="cs-btn cs-btn-gold cs-xs">Convert to Editable (OCR)</button>
+          <button type="button" id="cs-banner-dismiss-btn" class="cs-btn cs-btn-outline cs-xs">&times;</button>
+        </div>
+      </div>
+      <div id="cs-canvas-loading" class="cs-loading-overlay" hidden>
+        <div class="cs-spinner"></div>
+        <span id="cs-loading-text">Loading design...</span>
+      </div>
+      <div id="cs-template-error" class="cs-template-error" role="alert" hidden>
+        <div class="cs-template-error-card">
+          <div class="cs-template-error-badge">Template Load Error</div>
+          <h3 id="cs-template-error-title">Template has no valid editable Design JSON</h3>
+          <p id="cs-template-error-msg">This template cannot be rendered on the canvas because its editable Design JSON is missing or invalid.</p>
+          <p id="cs-template-error-meta" class="cs-template-error-meta"></p>
+          <div class="cs-template-error-actions">
+            <button type="button" id="cs-err-browse-templates" class="cs-btn cs-btn-dark">Choose Another Template</button>
+            <a id="cs-err-admin-link" class="cs-btn cs-btn-outline" href="/admin/studio/invitationtemplate/" target="_blank" rel="noopener" hidden>Edit in Django Admin</a>
+            <a class="cs-btn cs-btn-outline" href="{% url 'create_design' %}">Start Blank Canvas</a>
+          </div>
+        </div>
+      </div>
+      <div id="cs-canvas-viewport" class="cs-viewport">
+        <div id="cs-canvas-stage" class="cs-canvas-stage">
+          <canvas id="canva-canvas"></canvas>
+        </div>
+      </div>
+
+      <!-- MULTI-PAGE BAR -->
+      <div class="cs-pagebar">
+        <div id="cs-page-tabs" class="cs-page-tabs"></div>
+        <div class="cs-page-actions">
+          <button type="button" id="cs-btn-add-page" class="cs-btn cs-btn-outline cs-xs">+ Add Page</button>
+          <button type="button" id="cs-btn-dup-page" class="cs-btn cs-btn-outline cs-xs">Duplicate Page</button>
+          <button type="button" id="cs-btn-del-page" class="cs-btn cs-btn-outline cs-xs">Delete Page</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- RIGHT PANEL: PROPERTIES & LAYERS -->
+    <aside class="cs-inspector">
+      <div class="cs-inspector-tabs">
+        <button type="button" class="cs-insp-tab active" data-insp="properties">Properties</button>
+        <button type="button" class="cs-insp-tab" data-insp="layers">Layers <span id="cs-layer-count">0</span></button>
+      </div>
+
+      <!-- PROPERTIES TAB -->
+      <div id="cs-prop-panel" class="cs-insp-body">
+        <div id="prop-empty" class="cs-prop-section">
+          <div class="cs-subhead">CANVAS &amp; PAGE</div>
+          <label class="cs-lbl">Background Color</label>
+          <input id="prop-canvas-bg" type="color" value="#fbf6ee">
+          <p class="cs-hint">Select any object on the canvas to edit its font, colors, opacity, filters, or alignment. Double-click any text to edit inline.</p>
+          <div class="cs-subhead">KEYBOARD SHORTCUTS</div>
+          <ul class="cs-shortcuts-list">
+            <li><b>Double-click</b> Edit text inline</li>
+            <li><b>Ctrl + Z / Y</b> Undo / Redo</li>
+            <li><b>Ctrl + C / V</b> Copy / Paste</li>
+            <li><b>Ctrl + D</b> Duplicate</li>
+            <li><b>Ctrl + G</b> Group selected</li>
+            <li><b>Arrows</b> Nudge 1px (Shift 10px)</li>
+            <li><b>Delete</b> Remove selected</li>
+            <li><b>Ctrl + S</b> Save design</li>
+          </ul>
+        </div>
+
+        <!-- TEXT PROPERTIES -->
+        <div id="prop-text" class="cs-prop-section" hidden>
+          <div class="cs-subhead-row" style="margin-top:0">
+            <span class="cs-subhead" style="margin:0">TEXT TYPOGRAPHY</span>
+            <span id="prop-text-role" class="cs-role-pill">Text Layer</span>
+          </div>
+          <label class="cs-lbl" for="prop-text-content">Text Content (Live Edit)</label>
+          <textarea id="prop-text-content" class="cs-text-live-input" rows="2" placeholder="Type text here or double-click on canvas..."></textarea>
+          <label class="cs-lbl">Font Family</label>
+          <select id="prop-font-family" class="cs-select">
+            {% for f in fonts %}
+              <option value="{{ f.family }}">{{ f.name }} ({{ f.category_display }})</option>
+            {% endfor %}
+            <option value="Georgia">Georgia (Classic Serif)</option>
+          </select>
+          <div class="cs-row-2">
+            <div>
+              <label class="cs-lbl">Size</label>
+              <input id="prop-font-size" type="number" min="8" max="220" value="32">
+            </div>
+            <div>
+              <label class="cs-lbl">Color</label>
+              <input id="prop-text-color" type="color" value="#3c2a1e">
+            </div>
+          </div>
+          <div class="cs-btn-group">
+            <button type="button" id="prop-bold" title="Bold"><b>B</b></button>
+            <button type="button" id="prop-italic" title="Italic"><i>I</i></button>
+            <button type="button" id="prop-underline" title="Underline"><u>U</u></button>
+            <button type="button" data-align="left" title="Align Left">&#8676;</button>
+            <button type="button" data-align="center" title="Align Center">&#8596;</button>
+            <button type="button" data-align="right" title="Align Right">&#8677;</button>
+          </div>
+          <div class="cs-row-2">
+            <div>
+              <label class="cs-lbl">Letter Spacing</label>
+              <input id="prop-char-spacing" type="range" min="-50" max="600" value="0">
+            </div>
+            <div>
+              <label class="cs-lbl">Line Height</label>
+              <input id="prop-line-height" type="range" min="0.8" max="2.4" step="0.05" value="1.16">
+            </div>
+          </div>
+          <div class="cs-subhead">EFFECTS &amp; CURVE TEXT</div>
+          <div class="cs-row-2">
+            <div>
+              <label class="cs-lbl">Outline Width</label>
+              <input id="prop-stroke-width" type="range" min="0" max="8" step="0.5" value="0">
+            </div>
+            <div>
+              <label class="cs-lbl">Outline Color</label>
+              <input id="prop-stroke-color" type="color" value="#c89d54">
+            </div>
+          </div>
+          <label class="cs-check"><input id="prop-shadow-toggle" type="checkbox"> Drop Shadow</label>
+          <label class="cs-lbl">Curve Text Radius (0 = straight)</label>
+          <input id="prop-curve-radius" type="range" min="-280" max="280" step="10" value="0">
+        </div>
+
+        <!-- IMAGE / FRAMED PHOTO PROPERTIES -->
+        <div id="prop-image" class="cs-prop-section" hidden>
+          <div class="cs-subhead">IMAGE DIMENSIONS &amp; TRANSFORM</div>
+          <div class="cs-row-2">
+            <div><label class="cs-lbl">Width</label><input id="prop-img-w" type="number" min="10"></div>
+            <div><label class="cs-lbl">Height</label><input id="prop-img-h" type="number" min="10"></div>
+          </div>
+          <div class="cs-btn-group">
+            <button type="button" id="prop-img-crop-toggle">Crop / Fit</button>
+            <button type="button" id="prop-replace-img">Upload Replace</button>
+            <button type="button" id="prop-replace-from-uploads">Library Replace</button>
+            <input id="prop-replace-img-file" type="file" accept=".jpg,.jpeg,.png,.svg,.webp,image/*" hidden>
+          </div>
+          <label class="cs-lbl">Frame &amp; Mask Shape</label>
+          <select id="prop-img-mask" class="cs-select">
+            <option value="none">None (Rectangle)</option>
+            <option value="circle">Circle Mask</option>
+            <option value="oval">Oval Mask</option>
+            <option value="rounded">Rounded Corners</option>
+            <option value="arch">Royal Arch Mask</option>
+            <option value="heart">Heart Mask</option>
+          </select>
+          <div id="prop-img-crop-panel" class="cs-subbox" hidden>
+            <div class="cs-subhead">CROP &amp; ZOOM</div>
+            <label class="cs-lbl">Crop Zoom</label>
+            <input id="prop-img-crop-zoom" type="range" min="1" max="2.5" step="0.05" value="1">
+            <label class="cs-lbl">Offset X / Y</label>
+            <div class="cs-row-2">
+              <input id="prop-img-crop-x" type="range" min="-50" max="50" value="0">
+              <input id="prop-img-crop-y" type="range" min="-50" max="50" value="0">
+            </div>
+            <button type="button" id="prop-img-crop-reset" class="cs-btn cs-btn-outline cs-xs full">Reset Crop</button>
+          </div>
+          <div id="prop-frame-crop-box" class="cs-subbox" hidden>
+            <div class="cs-subhead">PHOTO IN FRAME CROP</div>
+            <label class="cs-lbl">Zoom Inside Frame</label>
+            <input id="prop-frame-zoom" type="range" min="0.5" max="2.5" step="0.05" value="1">
+            <label class="cs-lbl">Pan X / Y</label>
+            <div class="cs-row-2">
+              <input id="prop-frame-pan-x" type="range" min="-120" max="120" value="0">
+              <input id="prop-frame-pan-y" type="range" min="-120" max="120" value="0">
+            </div>
+          </div>
+          <div class="cs-subhead">FILTERS &amp; BORDER</div>
+          <label class="cs-lbl">Brightness</label>
+          <input id="prop-filter-bright" type="range" min="-0.5" max="0.5" step="0.05" value="0">
+          <label class="cs-lbl">Contrast</label>
+          <input id="prop-filter-contrast" type="range" min="-0.5" max="0.5" step="0.05" value="0">
+          <div class="cs-btn-group">
+            <button type="button" id="prop-filter-bw">B&amp;W</button>
+            <button type="button" id="prop-filter-sepia">Sepia</button>
+            <button type="button" id="prop-filter-reset">Reset Filters</button>
+          </div>
+          <div class="cs-row-2">
+            <div><label class="cs-lbl">Border Color</label><input id="prop-img-border-color" type="color" value="#c89d54"></div>
+            <div><label class="cs-lbl">Border Width</label><input id="prop-img-border-w" type="range" min="0" max="18" value="0"></div>
+          </div>
+        </div>
+
+        <!-- SHAPE & VECTOR PROPERTIES -->
+        <div id="prop-shape" class="cs-prop-section" hidden>
+          <div class="cs-subhead">SHAPE / VECTOR STYLING</div>
+          <div class="cs-row-2">
+            <div><label class="cs-lbl">Fill / Tint Color</label><input id="prop-fill-color" type="color" value="#c89d54"></div>
+            <div><label class="cs-lbl">Border Color</label><input id="prop-shape-stroke" type="color" value="#2c221b"></div>
+          </div>
+          <label class="cs-lbl">Border Thickness</label>
+          <input id="prop-shape-stroke-w" type="range" min="0" max="18" step="0.5" value="2">
+          <div id="prop-radius-wrap">
+            <label class="cs-lbl">Corner Radius</label>
+            <input id="prop-corner-radius" type="range" min="0" max="80" value="0">
+          </div>
+        </div>
+
+        <!-- COMMON OBJECT PROPERTIES (OPACITY, ROTATION, ARRANGE, ALIGN, GROUP) -->
+        <div id="prop-common" class="cs-prop-section" hidden>
+          <div class="cs-subhead">OPACITY &amp; ROTATION</div>
+          <div class="cs-row-2">
+            <div><label class="cs-lbl">Opacity</label><input id="prop-opacity" type="range" min="0.05" max="1" step="0.05" value="1"></div>
+            <div><label class="cs-lbl">Rotation (&deg;)</label><input id="prop-angle" type="number" min="-360" max="360" value="0"></div>
+          </div>
+          <div class="cs-subhead">POSITION &amp; ALIGNMENT</div>
+          <div class="cs-row-2">
+            <div><label class="cs-lbl">X (px)</label><input id="prop-pos-x" type="number" step="1" value="0"></div>
+            <div><label class="cs-lbl">Y (px)</label><input id="prop-pos-y" type="number" step="1" value="0"></div>
+          </div>
+          <div class="cs-btn-group">
+            <button type="button" id="prop-flip-x">Flip H</button>
+            <button type="button" id="prop-flip-y">Flip V</button>
+            <button type="button" id="prop-center-h">Center H</button>
+            <button type="button" id="prop-center-v">Center V</button>
+          </div>
+          <div class="cs-btn-group">
+            <button type="button" id="prop-bring-fwd">Forward</button>
+            <button type="button" id="prop-send-back">Backward</button>
+          </div>
+          <div class="cs-btn-group">
+            <button type="button" id="prop-group">Group (Ctrl+G)</button>
+            <button type="button" id="prop-ungroup">Ungroup</button>
+          </div>
+          <div class="cs-btn-group">
+            <button type="button" id="prop-duplicate">Duplicate</button>
+            <button type="button" id="prop-lock">Lock / Unlock</button>
+            <button type="button" id="prop-delete" class="danger">Delete</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- LAYERS TAB -->
+      <div id="cs-layers-panel" class="cs-insp-body" hidden>
+        <p class="cs-hint">Drag layers to reorder stacking. Click to select, or toggle lock &amp; visibility.</p>
+        <div id="cs-layers-list" class="cs-layers-list"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- RIGHT-CLICK CONTEXT MENU -->
+  <div id="cs-context-menu" class="cs-context-menu" hidden>
+    <button type="button" data-ctx="copy">Copy <span>Ctrl+C</span></button>
+    <button type="button" data-ctx="paste">Paste <span>Ctrl+V</span></button>
+    <button type="button" data-ctx="duplicate">Duplicate <span>Ctrl+D</span></button>
+    <hr>
+    <button type="button" data-ctx="forward">Bring Forward</button>
+    <button type="button" data-ctx="backward">Send Backward</button>
+    <button type="button" data-ctx="front">Bring to Front</button>
+    <button type="button" data-ctx="back">Send to Back</button>
+    <hr>
+    <button type="button" data-ctx="group">Group / Ungroup</button>
+    <button type="button" data-ctx="lock">Lock / Unlock</button>
+    <button type="button" data-ctx="delete" class="danger">Delete <span>Del</span></button>
+  </div>
+
+  {% if studio_boot.is_staff %}
+  <!-- ADMIN: SAVE AS TEMPLATE MODAL -->
+  <div id="cs-save-template-modal" class="cs-modal" hidden>
+    <div class="cs-modal-box">
+      <h3>Save as Public Template (Admin)</h3>
+      <p class="cs-hint" style="margin-bottom:10px">Save the current canvas design as an official Invitation Template. Uncheck immediate publish to review and approve later in Django Admin.</p>
+      <div class="cs-prop-section">
+        <label class="cs-lbl">Template Name</label>
+        <input id="cs-tplpub-title" type="text" placeholder="e.g. Royal Ivory Floral Wedding">
+        <label class="cs-lbl">Category</label>
+        <select id="cs-tplpub-cat" class="cs-select">
+          {% for tc in template_categories %}
+            <option value="{{ tc.slug }}">{{ tc.name }}</option>
+          {% endfor %}
+        </select>
+        <label class="cs-lbl">Subtitle</label>
+        <input id="cs-tplpub-sub" type="text" placeholder="Short description">
+        <label class="cs-check"><input id="cs-tplpub-premium" type="checkbox"> Premium Template</label>
+        <label class="cs-check"><input id="cs-tplpub-approve" type="checkbox" checked> Approve &amp; Publish immediately to Templates Library</label>
+      </div>
+      <div class="cs-row-2" style="margin-top:12px">
+        <button type="button" id="cs-tplpub-submit" class="cs-btn cs-btn-dark">Save Template</button>
+        <button type="button" id="cs-tplpub-close" class="cs-btn cs-btn-outline">Cancel</button>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- TEMPLATE PREVIEW MODAL -->
+  <div id="cs-tpl-preview-modal" class="cs-modal" hidden>
+    <div class="cs-modal-box">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <h3 id="cs-tpl-prev-title" style="margin:0">Template Preview</h3>
+        <button type="button" id="cs-tpl-prev-close" class="cs-drawer-close">&times;</button>
+      </div>
+      <div id="cs-tpl-prev-art" class="cs-tpl-prev-art"></div>
+      <p id="cs-tpl-prev-meta" class="cs-hint" style="margin:10px 0"></p>
+      <div class="cs-row-2">
+        <button type="button" id="cs-tpl-prev-use" class="cs-btn cs-btn-dark">Use This Template</button>
+        <button type="button" id="cs-tpl-prev-cancel" class="cs-btn cs-btn-outline">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- SMART RESIZE MODAL -->
+  <div id="cs-resize-modal" class="cs-modal" hidden>
+    <div class="cs-modal-box cs-resize-modal-box">
+      <div class="cs-resize-modal-head">
+        <div>
+          <h3>Smart Resize Design</h3>
+          <p class="cs-hint">Preview dimension changes safely without modifying your saved design until you click Apply.</p>
+        </div>
+        <button type="button" id="cs-modal-x" class="cs-drawer-close" aria-label="Close resize dialog">&times;</button>
+      </div>
+
+      <div class="cs-resize-modal-grid">
+        <div class="cs-resize-controls">
+          <div class="cs-subhead" style="margin-top:0">1. CHOOSE RESIZE OPTION</div>
+          <div class="cs-resize-modes" id="cs-modal-resize-modes" role="radiogroup" aria-label="Smart resize option">
+            <label class="cs-resize-mode-card active">
+              <input type="radio" name="cs-modal-resize-mode" value="resize" checked>
+              <div>
+                <strong>A. Resize Design</strong>
+                <small>Automatically adapt the complete existing design to the new dimensions (undoable).</small>
+              </div>
+            </label>
+            <label class="cs-resize-mode-card">
+              <input type="radio" name="cs-modal-resize-mode" value="copy">
+              <div>
+                <strong>B. Copy &amp; Resize</strong>
+                <small>Create a separate copy with the new dimensions while keeping the original design unchanged.</small>
+              </div>
+            </label>
+          </div>
+          <label class="cs-check" style="margin-top:2px">
+            <input type="checkbox" id="cs-modal-smart-layout" checked>
+            <span>Smart Layout Intelligence (rearrange &amp; auto-scale text, images &amp; frames)</span>
+          </label>
+
+          <div class="cs-subhead">2. PRESET DIMENSIONS</div>
+          <div class="cs-size-list cs-modal-size-list">
+            {% for sp in size_presets %}
+              <button type="button" class="cs-size-card" data-modal-preset-name="{{ sp.name }}" data-modal-preset-w="{{ sp.width }}" data-modal-preset-h="{{ sp.height }}">
+                <strong>{{ sp.name }}</strong>
+                <small>{{ sp.label }}</small>
+              </button>
+            {% endfor %}
+          </div>
+
+          <div class="cs-subhead">3. CUSTOM DIMENSIONS (PX)</div>
+          <div class="cs-resize-custom-row">
+            <div>
+              <label class="cs-lbl" for="cs-modal-w">Width (px)</label>
+              <input id="cs-modal-w" type="number" min="120" max="4000" value="{{ studio_boot.width }}">
+            </div>
+            <button type="button" id="cs-modal-swap" class="cs-btn cs-btn-outline cs-swap-btn" title="Swap width and height">&#8644;</button>
+            <div>
+              <label class="cs-lbl" for="cs-modal-h">Height (px)</label>
+              <input id="cs-modal-h" type="number" min="120" max="4000" value="{{ studio_boot.height }}">
+            </div>
+          </div>
+        </div>
+
+        <div class="cs-resize-preview-col">
+          <div class="cs-subhead" style="margin-top:0">NON-MUTATING LIVE PREVIEW</div>
+          <div id="cs-resize-preview-meta" class="cs-resize-preview-meta"></div>
+          <div class="cs-resize-preview-stage">
+            <canvas id="cs-resize-preview-canvas"></canvas>
+          </div>
+          <div id="cs-resize-preview-status" class="cs-resize-status-pill">Ready to preview</div>
+        </div>
+      </div>
+
+      <div class="cs-resize-modal-foot">
+        <button type="button" id="cs-modal-close" class="cs-btn cs-btn-outline">Cancel</button>
+        <button type="button" id="cs-modal-copy-apply" class="cs-btn cs-btn-outline">Copy &amp; Resize</button>
+        <button type="button" id="cs-modal-apply" class="cs-btn cs-btn-dark">Resize Design</button>
+      </div>
+    </div>
+  </div>
+
+  {{ studio_boot|json_script:"studio-boot-data" }}
+  <script src="{% static 'js/vendor/fabric.min.js' %}"></script>
+  <script src="{% static 'js/card-artwork.js' %}"></script>
+  <script src="{% static 'js/canva_studio.js' %}"></script>
+</body>
+</html>

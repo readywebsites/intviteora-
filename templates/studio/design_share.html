@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ design.title }} — Inviteora{% endblock %}
+{% block content %}
+<section class="public-card-stage">
+  <div style="text-align:center">
+    <p class="eyebrow">SHARED INVITATION</p>
+    <h1 style="margin:4px 0 8px">{{ design.title }}</h1>
+  </div>
+
+  <div id="shared-pages-container" style="display:flex;flex-direction:column;gap:24px;align-items:center">
+    {% for p in pages %}
+      <div class="shared-canvas-wrap" style="box-shadow:0 24px 60px rgba(20,14,8,0.22);border-radius:8px;overflow:hidden;background:{{ p.background_color }}">
+        <canvas id="share-canvas-{{ forloop.counter }}" width="{{ design.width }}" height="{{ design.height }}"></canvas>
+      </div>
+    {% endfor %}
+  </div>
+
+  <div class="public-card-actions">
+    <button type="button" class="button button-dark" onclick="window.print()">Print / Save as PDF</button>
+    <a class="button button-light" href="{% url 'studio_blank' %}">Create Your Own Design</a>
+  </div>
+</section>
+
+{{ pages_data|json_script:"shared-design-pages" }}
+{% endblock %}
+
+{% block scripts %}
+{% if custom_font_faces %}
+<style>
+  {% for cf in custom_font_faces %}
+  @font-face {
+    font-family: '{{ cf.family }}';
+    src: url('{{ cf.font_file_url }}');
+    font-display: swap;
+  }
+  {% endfor %}
+</style>
+{% endif %}
+<script src="{% static 'js/vendor/fabric.min.js' %}"></script>
+<script>
+document.addEventListener("DOMContentLoaded", async () => {
+  const el = document.getElementById("shared-design-pages");
+  if (!el || typeof fabric === "undefined") return;
+  await document.fonts.ready;
+  const pages = JSON.parse(el.textContent);
+  pages.forEach((p, idx) => {
+    const cid = `share-canvas-${idx + 1}`;
+    const c = new fabric.StaticCanvas(cid, { width: {{ design.width }}, height: {{ design.height }} });
+    c.loadFromJSON(p.canvas_json || {}, () => c.renderAll());
+  });
+});
+</script>
+{% endblock %}

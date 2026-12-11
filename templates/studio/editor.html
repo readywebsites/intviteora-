@@ -1,0 +1,266 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Customize {{ template.title|default:"Invitation" }} — Inviteora Studio{% endblock %}
+{% block content %}
+
+<section class="studio-topbar">
+  <div class="studio-crumbs">
+    <a href="{% url 'template_list' %}">&larr; Gallery</a>
+    <span>/</span>
+    <strong>{{ fields.title }}</strong>
+    {% if template %}
+      <span class="tag">{{ template.category.name }}</span>
+    {% endif %}
+  </div>
+  <div class="studio-export-bar">
+    <button type="button" class="btn-export" id="btn-download-png">Download PNG (HD)</button>
+    <button type="button" class="btn-export" id="btn-download-jpg">Download JPG</button>
+    <button type="button" class="btn-export btn-export-gold" id="btn-download-pdf">Download PDF</button>
+    <button type="button" class="btn-export" id="download-preview">Print</button>
+    {% if invitation.share_token %}
+      <button type="button" class="btn-export" id="btn-copy-share" data-share-url="{% url 'public_card' invitation.share_token %}">Copy Share Link</button>
+      <a class="btn-export" href="{% url 'public_card' invitation.share_token %}" target="_blank" rel="noopener">Open Card &nearr;</a>
+    {% endif %}
+  </div>
+</section>
+
+<section class="editor-layout">
+  <form class="editor-panel" method="post" enctype="multipart/form-data" data-editor-form>
+    {% csrf_token %}
+    <input type="hidden" name="custom_state_json" value="">
+    <input type="hidden" name="clear_photo" value="0">
+
+    <div class="studio-tabs" role="tablist">
+      <button type="button" class="studio-tab active" data-studio-tab="details">Details</button>
+      <button type="button" class="studio-tab" data-studio-tab="style">Colors &amp; Frame</button>
+      <button type="button" class="studio-tab" data-studio-tab="art">Fonts &amp; Art</button>
+      <button type="button" class="studio-tab" data-studio-tab="photo">Photo &amp; Layout</button>
+    </div>
+
+    <!-- TAB 1: DETAILS -->
+    <div class="studio-tab-panel" data-studio-panel="details">
+      <div class="field">
+        <label>CARD / PROJECT TITLE</label>
+        <input name="title" value="{{ fields.title }}" required>
+      </div>
+      <div class="field">
+        <label>TOP BLESSING / CEREMONY HEADER</label>
+        <input name="top_blessing" value="{{ fields.top_blessing }}" placeholder="|| श्री गणेशाय नमः ||">
+        <div class="quick-chips">
+          <button type="button" data-blessing-chip="|| श्री गणेशाय नमः ||">श्री गणेशाय नमः</button>
+          <button type="button" data-blessing-chip="TOGETHER WITH THEIR FAMILIES">Families</button>
+          <button type="button" data-blessing-chip="SAVE THE DATE">Save The Date</button>
+          <button type="button" data-blessing-chip="SHUBH HALDI">Shubh Haldi</button>
+          <button type="button" data-blessing-chip="MEHNDI KI RAAT">Mehndi</button>
+        </div>
+      </div>
+      <div class="field">
+        <label>INVITATION LINE</label>
+        <input name="invite_line" value="{{ fields.invite_line }}" placeholder="Request the honour of your presence at...">
+      </div>
+      <div class="field">
+        <label>HOST / COUPLE / BABY NAME</label>
+        <input name="host_names" value="{{ fields.host_names }}" placeholder="Aarav &amp; Ananya">
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>EVENT DATE</label>
+          <input name="event_date" value="{{ fields.event_date }}" placeholder="Sunday, 18 February 2027">
+        </div>
+        <div class="field">
+          <label>EVENT TIME</label>
+          <input name="event_time" value="{{ fields.event_time }}" placeholder="7:00 PM Onwards">
+        </div>
+      </div>
+      <div class="field">
+        <label>VENUE &amp; CITY</label>
+        <input name="venue" value="{{ fields.venue }}" placeholder="Rambagh Royal Courtyard, Jaipur">
+      </div>
+      <div class="field">
+        <label>PERSONAL MESSAGE / NOTES</label>
+        <textarea name="message" placeholder="Your gracious presence will make our day unforgettable.">{{ fields.message }}</textarea>
+      </div>
+      <div class="field">
+        <label>RSVP / DRESS CODE / FAMILY LINE</label>
+        <input name="rsvp_text" value="{{ fields.rsvp_text }}" placeholder="RSVP · Sharma &amp; Kapoor Families">
+      </div>
+    </div>
+
+    <!-- TAB 2: COLORS & FRAME -->
+    <div class="studio-tab-panel" data-studio-panel="style" hidden>
+      <div class="field">
+        <label>SIGNATURE COLOR PALETTES</label>
+        <div id="palette-presets" class="palette-presets-grid"></div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>BACKGROUND TOP</label>
+          <input type="color" name="background_color" value="{{ fields.background_color }}">
+        </div>
+        <div class="field">
+          <label>BACKGROUND BOTTOM</label>
+          <input type="color" name="secondary_color" value="{{ fields.secondary_color }}">
+        </div>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>ACCENT / GOLD FOIL</label>
+          <input type="color" name="accent_color" value="{{ fields.accent_color }}">
+        </div>
+        <div class="field">
+          <label>MAIN TEXT COLOR</label>
+          <input type="color" name="text_color" value="{{ fields.text_color }}">
+        </div>
+      </div>
+      <div class="field">
+        <label>CARD FRAME ARCHITECTURE</label>
+        <select name="layout_style">
+          {% for val, label in layout_choices %}
+            <option value="{{ val }}" {% if fields.layout_style == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>PAPER TEXTURE &amp; BACKDROP</label>
+        <select name="texture_style">
+          {% for val, label in texture_choices %}
+            <option value="{{ val }}" {% if fields.texture_style == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+    </div>
+
+    <!-- TAB 3: FONTS & ART -->
+    <div class="studio-tab-panel" data-studio-panel="art" hidden>
+      <div class="field">
+        <label>MAIN HEADING FONT (COUPLE / TITLE)</label>
+        <select name="heading_font">
+          {% for f in heading_fonts %}
+            <option value="{{ f }}" {% if fields.heading_font == f %}selected{% endif %}>{{ f }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>SCRIPT / INVITE PHRASE FONT</label>
+        <select name="script_font">
+          {% for f in script_fonts %}
+            <option value="{{ f }}" {% if fields.script_font == f %}selected{% endif %}>{{ f }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field">
+        <label>BODY &amp; VENUE FONT</label>
+        <select name="font_family">
+          {% for f in body_fonts %}
+            <option value="{{ f }}" {% if fields.font_family == f %}selected{% endif %}>{{ f }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>HEADING SIZE</label>
+          <input id="ctrl-heading-size" type="range" min="24" max="54" value="38">
+        </div>
+        <div class="field">
+          <label>BODY SCALE</label>
+          <input id="ctrl-body-size" type="range" min="10" max="17" value="13">
+        </div>
+      </div>
+      <div class="field">
+        <label>CENTER ILLUSTRATION / MOTIF</label>
+        <select name="motif_key">
+          {% for val, label in motif_choices %}
+            <option value="{{ val }}" {% if fields.motif_key == val %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <label class="checkbox-row">
+        <input id="ctrl-hide-motif" type="checkbox">
+        <span>Hide center illustration (clean text-only layout)</span>
+      </label>
+    </div>
+
+    <!-- TAB 4: PHOTO & INTERACTIVE LAYOUT -->
+    <div class="studio-tab-panel" data-studio-panel="photo" hidden>
+      <div class="field">
+        <label>UPLOAD COUPLE / BABY / FAMILY PHOTO</label>
+        <input id="id_photo" type="file" name="photo" accept="image/*">
+        <button type="button" id="btn-clear-photo" class="btn-inline-reset">Remove Uploaded Photo</button>
+      </div>
+      <div class="field-row">
+        <div class="field">
+          <label>PHOTO FRAME SHAPE</label>
+          <select id="ctrl-photo-shape">
+            <option value="circle">Circle Medallion</option>
+            <option value="arch">Royal Arch</option>
+            <option value="rounded">Rounded Portrait</option>
+            <option value="square">Classic Square</option>
+          </select>
+        </div>
+        <div class="field">
+          <label>PHOTO SIZE</label>
+          <input id="ctrl-photo-size" type="range" min="70" max="155" value="105">
+        </div>
+      </div>
+      <div class="studio-tip-box">
+        <strong>Interactive Canvas Tip</strong>
+        <p class="muted small">Drag any text block or uploaded photo directly on the invitation preview to adjust its exact placement, or click any line to edit it.</p>
+        <button type="button" id="btn-reset-layout" class="button button-light full">Reset Element Positions</button>
+      </div>
+    </div>
+
+    <div class="editor-save-footer">
+      <button class="button button-dark full" type="submit">
+        {% if invitation %}Save Changes{% else %}Save to My Invitations{% endif %}
+      </button>
+      {% if not user.is_authenticated %}
+        <p class="muted tiny-note">No account needed to customize &amp; download. Sign in only if you want to save to your dashboard.</p>
+      {% endif %}
+    </div>
+  </form>
+
+  <!-- LIVE INTERACTIVE STAGE -->
+  <div class="preview-stage-column">
+    <div class="stage-toolbar">
+      <span class="stage-hint">Drag any text or photo on the card to reposition</span>
+      <div class="zoom-controls">
+        <button type="button" class="zoom-btn active" data-zoom="1">Fit</button>
+        <button type="button" class="zoom-btn" data-zoom="0.85">85%</button>
+        <button type="button" class="zoom-btn" data-zoom="1.1">110%</button>
+      </div>
+    </div>
+
+    <div id="studio-stage-wrap" class="preview-stage">
+      <div id="studio-card" class="studio-card">
+        <div id="studio-art-layer" class="studio-art-layer"></div>
+
+        <span class="card-layer layer-blessing" data-drag-key="top_blessing" data-layer="top_blessing" style="top:108px"></span>
+
+        <img id="studio-photo" class="card-layer layer-photo" data-drag-key="photo" style="top:182px" hidden alt="Invitation photo">
+
+        <span class="card-layer layer-invite" data-drag-key="invite_line" data-layer="invite_line" style="top:262px"></span>
+
+        <h2 class="card-layer layer-hosts" data-drag-key="host_names" data-layer="host_names" style="top:324px"></h2>
+
+        <span class="card-layer layer-divider" data-drag-key="divider" data-layer="divider" style="top:378px">&#10022; &#10087; &#10022;</span>
+
+        <strong class="card-layer layer-date" data-drag-key="event_date" data-layer="event_date" style="top:416px"></strong>
+
+        <span class="card-layer layer-time" data-drag-key="event_time" data-layer="event_time" style="top:446px"></span>
+
+        <p class="card-layer layer-venue" data-drag-key="venue" data-layer="venue" style="top:484px"></p>
+
+        <p class="card-layer layer-message" data-drag-key="message" data-layer="message" style="top:536px"></p>
+
+        <span class="card-layer layer-rsvp" data-drag-key="rsvp_text" data-layer="rsvp_text" style="top:594px"></span>
+      </div>
+    </div>
+  </div>
+</section>
+
+{{ initial_config|json_script:"studio-initial-config" }}
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'js/studio-editor.js' %}"></script>
+{% endblock %}

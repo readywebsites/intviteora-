@@ -1,0 +1,54 @@
+<article class="template-card">
+  <div class="template-preview">
+    <button type="button"
+            class="fav-heart-btn {% if t.id in fav_ids %}is-fav{% endif %}"
+            data-fav-toggle="{{ t.id }}"
+            aria-label="Toggle Favorite"
+            title="Save to Favorites">&#9829;</button>
+    <a class="preview-link-wrap" href="{% url 'editor' t.slug %}?template_id={{ t.id }}">
+      <div class="card-badges">
+        {% if t.is_featured %}<span class="badge badge-new">Featured</span>{% endif %}
+        {% if t.is_trending %}<span class="badge badge-trending">Trending</span>{% endif %}
+        {% if t.is_new %}<span class="badge badge-new">New</span>{% endif %}
+        {% if t.is_premium %}<span class="badge badge-premium">Premium</span>{% else %}<span class="badge badge-free">Free</span>{% endif %}
+        {% if not t.is_editor_ready %}<span class="badge badge-incomplete">Incomplete</span>{% endif %}
+      </div>
+      {% if t.thumbnail_image %}
+        <img class="uploaded-preview-img" src="{{ t.thumbnail_image.url }}" alt="{{ t.title }}">
+      {% elif t.preview_image %}
+        <img class="uploaded-preview-img" src="{{ t.preview_image.url }}" alt="{{ t.title }}">
+      {% else %}
+        <div class="mini-card-frame">
+          <div class="mini-card-art" data-card-art="{{ t.design_json }}"></div>
+          <div class="mini-card-overlay" style="color:{{ t.text_color }}">
+            <span class="mini-blessing" style="color:{{ t.accent_color }};font-family:'{{ t.font_family }}',sans-serif">
+              {{ t.default_data.top_blessing|default:"YOU ARE INVITED" }}
+            </span>
+            <strong class="mini-hosts" style="font-family:'{{ t.heading_font }}',serif">
+              {{ t.default_data.host_names|default:t.category.name }}
+            </strong>
+            <small class="mini-date" style="color:{{ t.accent_color }}">
+              {{ t.default_data.event_date|default:"SAVE THE DATE" }}
+            </small>
+          </div>
+        </div>
+      {% endif %}
+    </a>
+  </div>
+  <div class="template-info">
+    <div class="template-info-top">
+      <span class="tag">{{ t.category.name }} &middot; {{ t.get_orientation_display }}</span>
+      <span class="palette-dot-tag" title="{{ t.canvas_width }}×{{ t.canvas_height }} {{ t.palette_name }}">
+        <i style="background:{{ t.theme_color }}"></i>
+        <i style="background:{{ t.accent_color }}"></i>
+      </span>
+    </div>
+    <h3><a href="{% url 'editor' t.slug %}?template_id={{ t.id }}">{{ t.title }}</a></h3>
+    <p>{{ t.subtitle|default:t.palette_name }} &middot; {{ t.canvas_width }}&times;{{ t.canvas_height }}</p>
+    {% if not t.is_editor_ready %}<p class="template-incomplete-note">Editing unavailable: design data or assets are missing.</p>{% endif %}
+    <div class="template-card-actions">
+      <button type="button" class="btn-mini-preview" data-preview-payload="{{ t.preview_payload_json }}">Preview</button>
+      <a class="btn-mini-edit{% if not t.is_editor_ready %} btn-mini-edit-incomplete{% endif %}" href="{% url 'editor' t.slug %}?template_id={{ t.id }}">{% if t.is_editor_ready %}Use This Template{% else %}Check Availability{% endif %}</a>
+    </div>
+  </div>
+</article>

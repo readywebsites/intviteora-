@@ -1,0 +1,414 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}Video Invitation Templates — Inviteora Studio{% endblock %}
+{% block extra_head %}
+<style>
+  .vg-hero {
+    padding: 36px 5vw 22px;
+    background: linear-gradient(135deg, #1b1714 0%, #3a1219 100%);
+    color: #fff;
+  }
+  .vg-hero-inner {
+    max-width: 1280px;
+    margin: 0 auto;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 20px;
+  }
+  .vg-hero h1 { font-family: 'Playfair Display', serif; font-size: clamp(28px, 4vw, 44px); margin: 6px 0 8px; }
+  .vg-hero p { color: #e5ddd3; max-width: 640px; margin: 0; }
+  .vg-controls {
+    max-width: 1280px;
+    margin: 22px auto 0;
+    padding: 0 5vw;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+  }
+  .vg-cat-pills {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .vg-cat-pill {
+    text-decoration: none;
+    padding: 7px 13px;
+    border-radius: 999px;
+    border: 1px solid #dfd8cd;
+    background: #fff;
+    color: #2c221b;
+    font-size: 13px;
+    font-weight: 600;
+    transition: all .15s;
+  }
+  .vg-cat-pill:hover, .vg-cat-pill.active {
+    background: #1b1714;
+    border-color: #1b1714;
+    color: #f3d28f;
+  }
+  .vg-filter-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    align-items: center;
+  }
+  .vg-filter-bar input[type="search"],
+  .vg-filter-bar select {
+    border: 1px solid #dcd4c8;
+    border-radius: 8px;
+    padding: 8px 12px;
+    font-size: 13.5px;
+    background: #fff;
+  }
+  .vg-filter-bar input[type="search"] { flex: 1; min-width: 220px; }
+  .vg-grid {
+    max-width: 1280px;
+    margin: 22px auto 60px;
+    padding: 0 5vw;
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(265px, 1fr));
+    gap: 20px;
+  }
+  .vg-card {
+    background: #fff;
+    border: 1px solid #e6dfd5;
+    border-radius: 14px;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-shadow: 0 8px 24px rgba(27, 23, 20, 0.06);
+    transition: transform .18s, box-shadow .18s;
+  }
+  .vg-card:hover {
+    transform: translateY(-3px);
+    box-shadow: 0 16px 36px rgba(27, 23, 20, 0.13);
+  }
+  .vg-media {
+    position: relative;
+    background: #120d0b;
+    aspect-ratio: 9 / 12;
+    overflow: hidden;
+    display: grid;
+    place-items: center;
+  }
+  .vg-media video,
+  .vg-media img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    display: block;
+  }
+  .vg-badges {
+    position: absolute;
+    top: 10px;
+    left: 10px;
+    right: 10px;
+    display: flex;
+    justify-content: space-between;
+    pointer-events: none;
+    gap: 6px;
+  }
+  .vg-pill {
+    background: rgba(20, 15, 12, 0.82);
+    color: #f8f4ed;
+    font-size: 11px;
+    font-weight: 700;
+    padding: 4px 9px;
+    border-radius: 999px;
+    backdrop-filter: blur(4px);
+  }
+  .vg-pill-gold { background: #c89d54; color: #1b1714; }
+  .vg-play-btn {
+    position: absolute;
+    bottom: 10px;
+    right: 10px;
+    border: 0;
+    background: rgba(27, 23, 20, 0.88);
+    color: #fff;
+    border-radius: 999px;
+    padding: 6px 12px;
+    font-size: 11.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .vg-play-btn:hover { background: #c89d54; color: #1b1714; }
+  .vg-body {
+    padding: 14px 15px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    flex: 1;
+  }
+  .vg-meta-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 8px;
+    font-size: 11.5px;
+    color: #7c6f62;
+    font-weight: 600;
+  }
+  .vg-body h3 { margin: 0; font-size: 16.5px; line-height: 1.3; color: #1b1714; }
+  .vg-body p { margin: 0; font-size: 12.5px; color: #6c6259; line-height: 1.4; }
+  .vg-actions {
+    margin-top: auto;
+    padding-top: 8px;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: 8px;
+  }
+  .vg-modal-box {
+    background: #1b1714;
+    color: #fff;
+    border-radius: 16px;
+    width: min(94vw, 780px);
+    padding: 20px;
+    display: grid;
+    grid-template-columns: 1.05fr 0.95fr;
+    gap: 20px;
+  }
+  .vg-modal-stage {
+    position: relative;
+    display: grid;
+    place-items: center;
+    background: #000;
+    border-radius: 12px;
+    overflow: hidden;
+    min-height: 320px;
+  }
+  .vg-modal-controls {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 4px;
+  }
+  .vg-modal-ctrl-btn {
+    border: 1px solid rgba(255, 255, 255, 0.24);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+  }
+  .vg-modal-ctrl-btn:hover { background: #e5be73; border-color: #e5be73; color: #1b1714; }
+  @media (max-width: 700px) { .vg-modal-box { grid-template-columns: 1fr; } }
+</style>
+{% endblock %}
+
+{% block content %}
+<section class="vg-hero">
+  <div class="vg-hero-inner">
+    <div>
+      <p class="eyebrow" style="color:#f3d28f;margin:0">INVITEORA VIDEO STUDIO</p>
+      <h1>Animated Video Invitation Templates</h1>
+      <p>Hover or click Play on any template for a real MP4 video preview. Customize names, dates, music, animations, and export crisp 1080p or 720p MP4 invitations.</p>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <a class="button" style="background:#e5be73;color:#1b1714;font-weight:700" href="{% url 'video_studio' %}">+ Blank Video Canvas</a>
+      <a class="button button-light" href="{% url 'template_list' %}">Static Card Templates</a>
+    </div>
+  </div>
+</section>
+
+<section class="vg-controls">
+  <div class="vg-cat-pills" aria-label="Video Template Categories">
+    <a class="vg-cat-pill {% if not selected_category or selected_category == 'all' %}active{% endif %}" href="{% url 'video_template_gallery' %}{% if selected_aspect %}?aspect={{ selected_aspect }}{% endif %}">All Categories</a>
+    {% for cat in categories %}
+      <a class="vg-cat-pill {% if selected_category == cat.slug %}active{% endif %}"
+         href="{% url 'video_template_gallery' %}?category={{ cat.slug }}{% if selected_aspect %}&aspect={{ selected_aspect }}{% endif %}">
+        {{ cat.icon }} {{ cat.name }} ({{ cat.video_count }})
+      </a>
+    {% endfor %}
+  </div>
+
+  <form class="vg-filter-bar" method="get" action="{% url 'video_template_gallery' %}">
+    {% if selected_category %}
+      <input type="hidden" name="category" value="{{ selected_category }}">
+    {% endif %}
+    <input type="search" name="q" value="{{ search_query }}" placeholder="Search wedding, haldi, sangeet, chhathi, DJ night...">
+    <select name="aspect" aria-label="Filter by aspect ratio">
+      <option value="">All Aspect Ratios</option>
+      <option value="9:16" {% if selected_aspect == '9:16' %}selected{% endif %}>9:16 Vertical (Reels / WhatsApp)</option>
+      <option value="16:9" {% if selected_aspect == '16:9' %}selected{% endif %}>16:9 Landscape</option>
+      <option value="1:1" {% if selected_aspect == '1:1' %}selected{% endif %}>1:1 Square</option>
+    </select>
+    <select name="sort" aria-label="Sort video templates">
+      <option value="featured" {% if sort_mode == 'featured' %}selected{% endif %}>Sort: Featured</option>
+      <option value="trending" {% if sort_mode == 'trending' %}selected{% endif %}>Sort: Trending</option>
+      <option value="newest" {% if sort_mode == 'newest' %}selected{% endif %}>Sort: Newest</option>
+      <option value="duration" {% if sort_mode == 'duration' %}selected{% endif %}>Sort: Duration</option>
+    </select>
+    <button type="submit" class="button button-dark">Apply Filters</button>
+    <span class="muted small">{{ result_count }} template{{ result_count|pluralize }}</span>
+  </form>
+</section>
+
+<section class="vg-grid">
+  {% for t in templates %}
+    <article class="vg-card" data-video-tpl='{{ t.serialized_json|escape }}'>
+      <div class="vg-media">
+        {% if t.preview_video_url %}
+          <video class="vg-card-video"
+                 src="{{ t.preview_video_url }}"
+                 {% if t.thumbnail_url %}poster="{{ t.thumbnail_url }}"{% endif %}
+                 muted loop playsinline preload="metadata"></video>
+        {% elif t.thumbnail_url %}
+          <img src="{{ t.thumbnail_url }}" alt="{{ t.title }}">
+        {% elif t.svg_content %}
+          <div style="width:60%;height:60%;display:grid;place-items:center">{{ t.svg_content|safe }}</div>
+        {% endif %}
+        <div class="vg-badges">
+          <span class="vg-pill">{{ t.category }}</span>
+          <span class="vg-pill vg-pill-gold">{{ t.duration|floatformat:0 }}s &middot; {{ t.aspect_ratio }}</span>
+        </div>
+        {% if t.preview_video_url or t.thumbnail_url or t.svg_content %}
+          <button type="button" class="vg-play-btn" data-open-video-preview>{% if t.preview_video_url %}&#9654; Preview Video{% else %}&#128065; Preview Asset{% endif %}</button>
+        {% endif %}
+      </div>
+
+      <div class="vg-body">
+        <div class="vg-meta-row">
+          <span>{{ t.aspect_ratio }} ({{ t.width }}&times;{{ t.height }})</span>
+          <span>{{ t.asset_type_label }}</span>
+        </div>
+        <h3>{{ t.title }}</h3>
+        <p>{{ t.description|default:t.subtitle|truncatechars:95 }}</p>
+        <div class="vg-actions">
+          <button type="button" class="button button-light btn-sm" data-open-video-preview>Preview</button>
+          <a class="button button-dark btn-sm" style="text-align:center" href="{{ t.studio_url }}">Use This Template &rarr;</a>
+        </div>
+      </div>
+    </article>
+  {% empty %}
+    <div class="empty" style="grid-column:1/-1;background:#fff;padding:40px;border-radius:16px;text-align:center">
+      <h3>No matching video templates found.</h3>
+      <p class="muted">Try another category or start from a blank video canvas.</p>
+      <a class="button button-dark" href="{% url 'video_studio' %}">Open Blank Video Studio</a>
+    </div>
+  {% endfor %}
+</section>
+
+<!-- VIDEO PREVIEW MODAL -->
+<div id="vg-preview-modal" class="modal-backdrop" hidden>
+  <div class="vg-modal-box" role="dialog" aria-modal="true" aria-labelledby="vg-modal-title">
+    <div style="display:flex;flex-direction:column;gap:8px">
+      <div class="vg-modal-stage">
+        <video id="vg-modal-video" controls playsinline style="max-width:100%;max-height:440px;display:block"></video>
+        <img id="vg-modal-image" alt="" style="max-width:100%;max-height:440px;display:none;object-fit:contain">
+        <div id="vg-modal-svg" style="max-width:260px;max-height:300px;display:none;padding:24px"></div>
+      </div>
+      <div id="vg-modal-video-controls" class="vg-modal-controls">
+        <button type="button" id="vg-modal-play-btn" class="vg-modal-ctrl-btn">Play / Pause</button>
+        <button type="button" id="vg-modal-mute-btn" class="vg-modal-ctrl-btn">Mute</button>
+      </div>
+    </div>
+    <div style="display:flex;flex-direction:column;gap:10px">
+      <div style="display:flex;justify-content:space-between;align-items:center">
+        <span id="vg-modal-cat" class="tag" style="background:rgba(229,190,115,0.2);color:#f3d28f"></span>
+        <button type="button" id="vg-modal-close" aria-label="Close preview" style="border:0;background:transparent;color:#fff;font-size:24px;cursor:pointer">&times;</button>
+      </div>
+      <h2 id="vg-modal-title" style="margin:0;font-family:'Playfair Display',serif"></h2>
+      <p id="vg-modal-desc" style="color:#d6cec5;margin:0;font-size:14px;line-height:1.5"></p>
+      <div id="vg-modal-meta" style="font-size:13px;color:#f3d28f;font-weight:600"></div>
+      <div style="margin-top:auto;display:flex;flex-direction:column;gap:8px;padding-top:14px">
+        <a id="vg-modal-use" class="button" style="background:#e5be73;color:#1b1714;text-align:center;font-weight:700" href="#">Use This Template &rarr;</a>
+        <button type="button" id="vg-modal-cancel" class="button button-light">Close</button>
+      </div>
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const modal = document.getElementById("vg-preview-modal");
+  const mVid = document.getElementById("vg-modal-video");
+  const mImg = document.getElementById("vg-modal-image");
+  const mSvg = document.getElementById("vg-modal-svg");
+  const mControls = document.getElementById("vg-modal-video-controls");
+  const mPlayBtn = document.getElementById("vg-modal-play-btn");
+  const mMuteBtn = document.getElementById("vg-modal-mute-btn");
+
+  const syncControlLabels = () => {
+    if (mPlayBtn && mVid) mPlayBtn.textContent = mVid.paused ? "▶ Play" : "⏸ Pause";
+    if (mMuteBtn && mVid) mMuteBtn.textContent = mVid.muted ? "🔇 Unmute" : "🔊 Mute";
+  };
+
+  if (mVid) {
+    ["play", "pause", "volumechange"].forEach((ev) => mVid.addEventListener(ev, syncControlLabels));
+  }
+  mPlayBtn?.addEventListener("click", () => {
+    if (!mVid || mVid.style.display === "none") return;
+    if (mVid.paused) mVid.play().catch(() => {});
+    else mVid.pause();
+    syncControlLabels();
+  });
+  mMuteBtn?.addEventListener("click", () => {
+    if (!mVid || mVid.style.display === "none") return;
+    mVid.muted = !mVid.muted;
+    syncControlLabels();
+  });
+
+  document.querySelectorAll(".vg-card").forEach((card) => {
+    const vid = card.querySelector(".vg-card-video");
+    if (vid) {
+      card.addEventListener("mouseenter", () => { vid.play().catch(() => {}); });
+      card.addEventListener("mouseleave", () => { vid.pause(); vid.currentTime = 0; });
+    }
+    card.querySelectorAll("[data-open-video-preview]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const data = JSON.parse(card.dataset.videoTpl || "{}");
+        document.getElementById("vg-modal-cat").textContent = data.category || "Video Template";
+        document.getElementById("vg-modal-title").textContent = data.title || "Video Template";
+        document.getElementById("vg-modal-desc").textContent = data.description || data.subtitle || "";
+        document.getElementById("vg-modal-meta").textContent = `${data.aspect_ratio} · ${data.width}×${data.height} px · ${Number(data.duration || 12).toFixed(1)}s`;
+        document.getElementById("vg-modal-use").href = data.studio_url || "#";
+
+        if (mVid) { mVid.pause(); mVid.removeAttribute("src"); mVid.style.display = "none"; }
+        if (mImg) { mImg.removeAttribute("src"); mImg.style.display = "none"; }
+        if (mSvg) { mSvg.innerHTML = ""; mSvg.style.display = "none"; }
+
+        if (mVid && data.preview_video_url) {
+          mVid.style.display = "block";
+          if (mControls) mControls.style.display = "flex";
+          mVid.muted = false;
+          mVid.poster = data.thumbnail_url || "";
+          mVid.src = data.preview_video_url;
+          mVid.play().catch(() => {
+            mVid.muted = true;
+            mVid.play().catch(() => {});
+            syncControlLabels();
+          });
+          syncControlLabels();
+        } else if (mImg && (data.media_url || data.thumbnail_url)) {
+          if (mControls) mControls.style.display = "none";
+          mImg.src = data.media_url || data.thumbnail_url;
+          mImg.alt = data.title || "";
+          mImg.style.display = "block";
+        } else if (mSvg && data.svg_content) {
+          if (mControls) mControls.style.display = "none";
+          mSvg.innerHTML = data.svg_content;
+          mSvg.style.display = "block";
+        } else if (mControls) {
+          mControls.style.display = "none";
+        }
+        modal.hidden = false;
+      });
+    });
+  });
+
+  const closeModal = () => {
+    if (mVid) { mVid.pause(); mVid.removeAttribute("src"); mVid.load(); }
+    if (modal) modal.hidden = true;
+  };
+  document.getElementById("vg-modal-close")?.addEventListener("click", closeModal);
+  document.getElementById("vg-modal-cancel")?.addEventListener("click", closeModal);
+  modal?.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+});
+</script>
+{% endblock %}

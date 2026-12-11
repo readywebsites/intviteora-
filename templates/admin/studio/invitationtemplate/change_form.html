@@ -1,0 +1,23 @@
+{% extends "admin/change_form.html" %}
+
+{% block extrahead %}
+{{ block.super }}
+<style>
+  textarea#id_description {
+    max-height: 68px;
+    min-height: 52px;
+    resize: vertical;
+  }
+  textarea#id_canvas_json,
+  textarea#id_default_data {
+    max-height: 240px;
+    min-height: 110px;
+    overflow: auto;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+    font-size: 12px;
+    line-height: 1.4;
+    width: 100%;
+    box-sizing: border-box;
+  }
+</style>
+{% endblock %}

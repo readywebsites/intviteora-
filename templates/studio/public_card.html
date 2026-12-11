@@ -1,0 +1,38 @@
+{% extends "base.html" %}
+{% block title %}{{ invitation.host_names|default:invitation.title }} — Inviteora{% endblock %}
+{% block content %}
+<section class="public-card-stage">
+  <div class="studio-card public-card-render" style="color:{{ invitation.text_color }};font-family:'{{ invitation.font_family }}',sans-serif">
+    <div id="public-card-art" class="studio-art-layer" data-card-config="{{ invitation.design_json }}"></div>
+
+    <span class="card-layer layer-blessing" data-drag-key="top_blessing" style="top:108px;color:{{ invitation.accent_color }};font-size:{{ body_size }}px">{{ invitation.top_blessing|upper }}</span>
+
+    {% if invitation.photo %}
+      <img class="card-layer layer-photo" data-drag-key="photo" src="{{ invitation.photo.url }}" data-shape="{{ photo_shape }}"
+           style="top:182px;width:{{ photo_size }}px;height:{{ photo_size }}px;border-color:{{ invitation.accent_color }}" alt="Invitation photo">
+    {% endif %}
+
+    <span class="card-layer layer-invite" data-drag-key="invite_line" style="top:262px;font-family:'{{ invitation.script_font }}',Georgia,serif">{{ invitation.invite_line }}</span>
+
+    <h2 class="card-layer layer-hosts" data-drag-key="host_names" style="top:324px;font-family:'{{ invitation.heading_font }}',serif;font-size:{{ heading_size }}px">{{ invitation.host_names|default:invitation.title }}</h2>
+
+    <span class="card-layer layer-divider" data-drag-key="divider" style="top:378px;color:{{ invitation.accent_color }}">&#10022; &#10087; &#10022;</span>
+
+    <strong class="card-layer layer-date" data-drag-key="event_date" style="top:416px;color:{{ invitation.accent_color }};font-family:'{{ invitation.heading_font }}',serif">{{ invitation.event_date }}</strong>
+
+    <span class="card-layer layer-time" data-drag-key="event_time" style="top:446px">{{ invitation.event_time }}</span>
+
+    <p class="card-layer layer-venue" data-drag-key="venue" style="top:484px">{{ invitation.venue }}</p>
+
+    <p class="card-layer layer-message" data-drag-key="message" style="top:536px">{{ invitation.message }}</p>
+
+    <span class="card-layer layer-rsvp" data-drag-key="rsvp_text" style="top:594px;color:{{ invitation.accent_color }}">{{ invitation.rsvp_text|upper }}</span>
+  </div>
+
+  <div class="public-card-actions">
+    <button type="button" class="button button-dark" onclick="window.print()">Print / Save as PDF</button>
+    <a class="button button-light" href="{% url 'template_list' %}">Create Your Own Invitation</a>
+  </div>
+</section>
+{{ offsets|json_script:"public-card-offsets" }}
+{% endblock %}

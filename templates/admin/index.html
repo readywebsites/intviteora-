@@ -1,0 +1,208 @@
+{% extends "admin/base_site.html" %}
+{% load i18n %}
+
+{% block breadcrumbs %}{% endblock %}
+
+{% block content %}
+<div class="inv-page">
+  <div class="inv-header-bar">
+    <div>
+      <h1>Template Management Dashboard</h1>
+      <p class="inv-sub">Upload any invitation template in one place with automatic category detection, thumbnail generation, and instant publishing.</p>
+    </div>
+    <div class="inv-btn-row">
+      <a class="inv-btn inv-btn-gold" href="{% url 'admin:admin_template_builder' %}">&#9998; Editable Template Builder</a>
+      <a class="inv-btn inv-btn-primary" href="{% url 'admin:admin_template_upload' %}">+ Upload Template</a>
+      <a class="inv-btn" href="{% url 'admin:admin_template_bulk_upload' %}">&#8682; Bulk Upload</a>
+      <a class="inv-btn" href="{% url 'admin:admin_templates_hub' %}">Manage All Templates</a>
+      <a class="inv-btn" href="{% url 'admin:studio_category_changelist' %}">Categories</a>
+    </div>
+  </div>
+
+  <!-- KPI Summary Cards -->
+  <div class="inv-kpi-grid">
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Total Templates</div>
+      <div class="inv-kpi-value">{{ dashboard_stats.total_templates }}</div>
+    </div>
+    <div class="inv-kpi-card is-green">
+      <div class="inv-kpi-label">Published Templates</div>
+      <div class="inv-kpi-value">{{ dashboard_stats.published_templates }}</div>
+    </div>
+    <div class="inv-kpi-card is-amber">
+      <div class="inv-kpi-label">Draft Templates</div>
+      <div class="inv-kpi-value">{{ dashboard_stats.draft_templates }}</div>
+    </div>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Wedding Templates</div>
+      <div class="inv-kpi-value">{{ dashboard_stats.wedding_templates }}</div>
+    </div>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Birthday Templates</div>
+      <div class="inv-kpi-value">{{ dashboard_stats.birthday_templates }}</div>
+    </div>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Engagement Templates</div>
+      <div class="inv-kpi-value">{{ dashboard_stats.engagement_templates }}</div>
+    </div>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Baby Shower Templates</div>
+      <div class="inv-kpi-value">{{ dashboard_stats.baby_shower_templates }}</div>
+    </div>
+  </div>
+
+  <!-- Recently Uploaded Templates -->
+  <div class="inv-card">
+    <div class="inv-card-head">
+      <h2>Recently Uploaded Templates</h2>
+      <a class="inv-btn inv-btn-sm" href="{% url 'admin:admin_templates_hub' %}">View All Templates &rarr;</a>
+    </div>
+
+    {% if dashboard_stats.recent_templates %}
+    <div style="overflow-x:auto;">
+      <table class="inv-table">
+        <thead>
+          <tr>
+            <th>Preview</th>
+            <th>Template Name</th>
+            <th>Type</th>
+            <th>Category</th>
+            <th>Status</th>
+            <th>Format</th>
+            <th style="text-align:right;">Quick Actions</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for row in dashboard_stats.recent_templates %}
+          <tr>
+            <td>
+              {% if row.thumbnail_url %}
+                <img class="inv-thumb" src="{{ row.thumbnail_url }}" alt="{{ row.title }}">
+              {% else %}
+                <div class="inv-thumb-placeholder">{% if row.type_key == 'image' %}🖼{% else %}🎬{% endif %}</div>
+              {% endif %}
+            </td>
+            <td>
+              <strong>{{ row.title }}</strong><br>
+              <span style="font-size:11.5px;color:#7c6f62;">{{ row.slug }}</span>
+            </td>
+            <td>
+              <span class="inv-pill inv-pill-{{ row.type_key }}">{{ row.template_type }}</span>
+            </td>
+            <td>
+              <span class="inv-pill inv-pill-cat">{{ row.category_name }}</span>
+            </td>
+            <td>
+              {% if row.is_active %}
+                <span class="inv-pill inv-pill-published">Published</span>
+              {% else %}
+                <span class="inv-pill inv-pill-draft">Draft</span>
+              {% endif %}
+            </td>
+            <td style="font-size:12px;color:#6b6056;">
+              {{ row.dimensions }}{% if row.duration %} &middot; {{ row.duration|floatformat:1 }}s{% endif %}
+            </td>
+            <td style="text-align:right;white-space:nowrap;">
+              <div class="inv-btn-row" style="justify-content:flex-end;">
+                <button type="button"
+                        class="inv-btn inv-btn-sm"
+                        data-preview-btn
+                        data-title="{{ row.title }}"
+                        data-video="{{ row.preview_video_url }}"
+                        data-thumb="{{ row.thumbnail_url }}"
+                        data-studio="{{ row.studio_url }}">Preview</button>
+                <a class="inv-btn inv-btn-sm" href="{{ row.edit_url }}">Edit</a>
+                <form method="post" action="{% url 'admin:admin_template_quick_action' %}" style="display:inline;">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="toggle_publish">
+                  <input type="hidden" name="single_uid" value="{{ row.uid }}">
+                  <input type="hidden" name="next" value="{% url 'admin:index' %}">
+                  <button type="submit" class="inv-btn inv-btn-sm">
+                    {% if row.is_active %}Unpublish{% else %}Publish{% endif %}
+                  </button>
+                </form>
+                <form method="post" action="{% url 'admin:admin_template_quick_action' %}" style="display:inline;" onsubmit="return confirm('Delete {{ row.title|escapejs }}?');">
+                  {% csrf_token %}
+                  <input type="hidden" name="action" value="delete">
+                  <input type="hidden" name="single_uid" value="{{ row.uid }}">
+                  <input type="hidden" name="next" value="{% url 'admin:index' %}">
+                  <button type="submit" class="inv-btn inv-btn-sm inv-btn-danger">Delete</button>
+                </form>
+              </div>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% else %}
+      <p class="inv-sub">No templates found yet. Click <strong>+ Upload Template</strong> to add your first template.</p>
+    {% endif %}
+  </div>
+
+  <!-- Clean Admin Sections Overview -->
+  <div class="inv-card">
+    <div class="inv-card-head">
+      <h2>Admin Shortcuts</h2>
+    </div>
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:12px;">
+      <a class="inv-btn" href="{% url 'admin:admin_templates_hub' %}">📂 All Templates ({{ dashboard_stats.total_templates }})</a>
+      <a class="inv-btn" href="{% url 'admin:studio_category_changelist' %}">🏷 Template Categories ({{ dashboard_stats.categories_count }})</a>
+      <a class="inv-btn" href="{% url 'admin:admin_media_library' %}">🖼 Uploaded Media</a>
+      <a class="inv-btn" href="{% url 'admin:studio_videoproject_changelist' %}">🎬 Video Projects ({{ dashboard_stats.projects_count }})</a>
+      <a class="inv-btn" href="{% url 'admin:auth_user_changelist' %}">👤 Users</a>
+      <a class="inv-btn" href="{% url 'admin:admin_site_settings' %}">⚙ Site Settings</a>
+    </div>
+  </div>
+</div>
+
+<!-- Preview Modal -->
+<div id="inv-preview-modal" class="inv-modal-backdrop" role="dialog" aria-modal="true">
+  <div class="inv-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <strong id="inv-modal-title" style="font-size:16px;">Template Preview</strong>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a id="inv-modal-studio" href="#" target="_blank" class="inv-btn inv-btn-gold inv-btn-sm">Open in Studio &rarr;</a>
+        <button type="button" id="inv-modal-close" class="inv-btn inv-btn-sm">Close</button>
+      </div>
+    </div>
+    <div class="inv-modal-stage" id="inv-modal-stage"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  const modal = document.getElementById("inv-preview-modal");
+  const stage = document.getElementById("inv-modal-stage");
+  const mTitle = document.getElementById("inv-modal-title");
+  const mStudio = document.getElementById("inv-modal-studio");
+  const closeBtn = document.getElementById("inv-modal-close");
+
+  function closeModal() {
+    modal.classList.remove("is-open");
+    stage.innerHTML = "";
+  }
+  closeBtn?.addEventListener("click", closeModal);
+  modal?.addEventListener("click", (e) => { if (e.target === modal) closeModal(); });
+
+  document.querySelectorAll("[data-preview-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const title = btn.dataset.title || "Template Preview";
+      const video = btn.dataset.video || "";
+      const thumb = btn.dataset.thumb || "";
+      const studio = btn.dataset.studio || "#";
+      mTitle.textContent = title;
+      mStudio.href = studio;
+      if (video) {
+        stage.innerHTML = `<video src="${video}" ${thumb ? `poster="${thumb}"` : ""} controls autoplay loop playsinline></video>`;
+      } else if (thumb) {
+        stage.innerHTML = `<img src="${thumb}" alt="${title}">`;
+      } else {
+        stage.innerHTML = `<p style="color:#ccc;padding:24px;">No visual preview file available yet.</p>`;
+      }
+      modal.classList.add("is-open");
+    });
+  });
+})();
+</script>
+{% endblock %}

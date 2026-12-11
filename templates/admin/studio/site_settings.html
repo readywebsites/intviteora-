@@ -1,0 +1,72 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Dashboard</a> &rsaquo; Site Settings
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="inv-page">
+  <div class="inv-header-bar">
+    <div>
+      <h1>Site Settings &amp; System Status</h1>
+      <p class="inv-sub">Overview of Inviteora media storage, Video Studio FFmpeg renderer, and automatic category detection rules.</p>
+    </div>
+    <div class="inv-btn-row">
+      <a class="inv-btn" href="{% url 'admin:studio_category_changelist' %}">Manage Categories</a>
+      <a class="inv-btn inv-btn-gold" href="{% url 'admin:admin_template_upload' %}">+ Upload Template</a>
+    </div>
+  </div>
+
+  <div class="inv-kpi-grid">
+    <div class="inv-kpi-card {% if ffmpeg_ok %}is-green{% else %}is-amber{% endif %}">
+      <div class="inv-kpi-label">FFmpeg Video Engine</div>
+      <div class="inv-kpi-value" style="font-size:20px;">{% if ffmpeg_ok %}Active &amp; Ready{% else %}Unavailable{% endif %}</div>
+    </div>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Stored Media Files</div>
+      <div class="inv-kpi-value">{{ media_files_count }}</div>
+    </div>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Media Storage Used</div>
+      <div class="inv-kpi-value">{{ media_mb }} MB</div>
+    </div>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Active Categories</div>
+      <div class="inv-kpi-value">{{ active_categories|length }}</div>
+    </div>
+  </div>
+
+  <div class="inv-card">
+    <div class="inv-card-head">
+      <h2>Environment &amp; Studio Configuration</h2>
+    </div>
+    <table class="inv-table">
+      <tbody>
+        <tr><th style="width:240px;">Media Root</th><td><code>{{ media_root }}</code></td></tr>
+        <tr><th>Media URL</th><td><code>{{ media_url }}</code></td></tr>
+        <tr><th>FFmpeg Binary</th><td><code>{{ ffmpeg_path }}</code></td></tr>
+        <tr><th>Locale / Timezone</th><td>{{ language_code }} &middot; {{ time_zone }}</td></tr>
+        <tr><th>Social Links</th><td>
+          Instagram: {{ social_links.instagram|default:"Not configured" }} |
+          Facebook: {{ social_links.facebook|default:"Not configured" }} |
+          Pinterest: {{ social_links.pinterest|default:"Not configured" }}
+        </td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <div class="inv-card">
+    <div class="inv-card-head">
+      <h2>Supported Auto-Detection Categories ({{ core_categories|length }} Core + {{ active_categories|length }} Active)</h2>
+    </div>
+    <p class="inv-sub" style="margin-bottom:12px;">Rule-based classification runs automatically on template filename, title, description, and JSON metadata with manual override available on every upload.</p>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;">
+      {% for cat in active_categories %}
+        <span class="inv-pill inv-pill-cat">{{ cat.icon }} {{ cat.name }}</span>
+      {% endfor %}
+    </div>
+  </div>
+</div>
+{% endblock %}

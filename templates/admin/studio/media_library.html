@@ -1,0 +1,119 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Dashboard</a> &rsaquo; Uploaded Media
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="inv-page">
+  <div class="inv-header-bar">
+    <div>
+      <h1>Uploaded Media</h1>
+      <p class="inv-sub">Manage Video Studio stock clips, decorative studio elements, and user-uploaded photos &amp; graphics.</p>
+    </div>
+    <div class="inv-btn-row">
+      <a class="inv-btn inv-btn-gold" href="{% url 'admin:studio_videoasset_add' %}">+ Add Video Asset</a>
+      <a class="inv-btn inv-btn-primary" href="{% url 'admin:studio_designasset_add' %}">+ Add Design Element</a>
+    </div>
+  </div>
+
+  <div class="inv-kpi-grid">
+    <a class="inv-kpi-card" href="{% url 'admin:studio_videoasset_changelist' %}" style="text-decoration:none;">
+      <div class="inv-kpi-label">Video &amp; Motion Assets</div>
+      <div class="inv-kpi-value">{{ video_assets_count }}</div>
+    </a>
+    <a class="inv-kpi-card" href="{% url 'admin:studio_designasset_changelist' %}" style="text-decoration:none;">
+      <div class="inv-kpi-label">Studio Design Elements</div>
+      <div class="inv-kpi-value">{{ design_assets_count }}</div>
+    </a>
+    <a class="inv-kpi-card" href="{% url 'admin:studio_uploadedasset_changelist' %}" style="text-decoration:none;">
+      <div class="inv-kpi-label">User Uploaded Files</div>
+      <div class="inv-kpi-value">{{ user_uploads_count }}</div>
+    </a>
+    <div class="inv-kpi-card">
+      <div class="inv-kpi-label">Audio Tracks</div>
+      <div class="inv-kpi-value">{{ audio_count }}</div>
+    </div>
+  </div>
+
+  <div class="inv-card" style="padding:14px 16px;">
+    <form method="get" style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+      <input type="search" name="q" value="{{ q }}" placeholder="Search media by title, category, or user..." style="flex:1;min-width:220px;padding:8px 11px;border:1px solid #d7cfc2;border-radius:8px;">
+      <select name="kind" style="padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;">
+        <option value="all" {% if kind == 'all' %}selected{% endif %}>All Media</option>
+        <option value="video" {% if kind == 'video' %}selected{% endif %}>Video &amp; Motion Assets</option>
+        <option value="elements" {% if kind == 'elements' %}selected{% endif %}>Design Elements</option>
+        <option value="uploads" {% if kind == 'uploads' %}selected{% endif %}>User Uploads</option>
+      </select>
+      <button type="submit" class="inv-btn inv-btn-primary">Filter</button>
+      <a class="inv-btn" href="{% url 'admin:admin_media_library' %}">Reset</a>
+    </form>
+  </div>
+
+  {% if video_assets %}
+  <div class="inv-card">
+    <div class="inv-card-head">
+      <h2>Video &amp; Motion Assets</h2>
+      <a class="inv-btn inv-btn-sm" href="{% url 'admin:studio_videoasset_changelist' %}">Manage All &rarr;</a>
+    </div>
+    <table class="inv-table">
+      <thead>
+        <tr>
+          <th>Name</th>
+          <th>Type</th>
+          <th>Category</th>
+          <th>Duration</th>
+          <th>Size</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for va in video_assets %}
+        <tr>
+          <td><strong>{{ va.name }}</strong></td>
+          <td>{{ va.get_asset_type_display }}</td>
+          <td><span class="inv-pill inv-pill-cat">{{ va.category }}</span></td>
+          <td>{{ va.duration|floatformat:1 }}s</td>
+          <td>{{ va.width }}&times;{{ va.height }}</td>
+          <td><a class="inv-btn inv-btn-sm" href="{% url 'admin:studio_videoasset_change' va.pk %}">Edit</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+
+  {% if user_uploads %}
+  <div class="inv-card">
+    <div class="inv-card-head">
+      <h2>Recent User Uploads</h2>
+      <a class="inv-btn inv-btn-sm" href="{% url 'admin:studio_uploadedasset_changelist' %}">Manage All &rarr;</a>
+    </div>
+    <table class="inv-table">
+      <thead>
+        <tr>
+          <th>Title</th>
+          <th>User</th>
+          <th>Kind</th>
+          <th>Dimensions</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for ua in user_uploads %}
+        <tr>
+          <td><strong>{{ ua.title|default:ua.file.name }}</strong></td>
+          <td>{{ ua.user.username }}</td>
+          <td>{{ ua.get_asset_kind_display }}</td>
+          <td>{{ ua.width }}&times;{{ ua.height }}</td>
+          <td><a class="inv-btn inv-btn-sm" href="{% url 'admin:studio_uploadedasset_change' ua.pk %}">View</a></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}

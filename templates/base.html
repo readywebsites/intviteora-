@@ -1,0 +1,146 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}Inviteora — Premium Invitation Card Design Studio{% endblock %}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Caveat:wght@500;700&family=Cinzel:wght@500;600;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500;600;700&family=Dancing+Script:wght@600;700&family=Great+Vibes&family=Hind+Vadodara:wght@400;600;700&family=Kalam:wght@400;700&family=Montserrat:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Gujarati:wght@400;600;700&family=Noto+Serif+Devanagari:wght@500;700&family=Noto+Serif+Gujarati:wght@500;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Poppins:wght@400;500;600;700&family=Rozha+One&family=Yatra+One&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/site.css' %}">
+  {% block extra_head %}{% endblock %}
+</head>
+<body>
+  <header class="site-header">
+    <a class="brand" href="{% url 'home' %}">
+      <span class="brand-mark">i</span> inviteora<span class="brand-dot">.</span>
+    </a>
+    <nav class="site-nav">
+      <a class="nav-cta-gold" href="{% url 'create_design' %}">+ Create Design</a>
+      <a href="{% url 'video_template_gallery' %}">Video Invites</a>
+      <a href="{% url 'template_list' %}">All Designs</a>
+      <a href="{% url 'template_list' %}?filter=trending">Trending</a>
+      <a href="{% url 'template_list' %}?filter=new">New</a>
+      <a href="{% url 'category_detail' 'wedding' %}">Wedding</a>
+      <a href="{% url 'category_detail' 'haldi' %}">Haldi &amp; Mehndi</a>
+      {% if user.is_authenticated %}
+        <a href="{% url 'my_designs' %}">My Designs</a>
+        <form class="inline" method="post" action="{% url 'logout' %}">
+          {% csrf_token %}
+          <button class="nav-button" type="submit">Log out</button>
+        </form>
+      {% else %}
+        <a href="{% url 'login' %}">Log in</a>
+        <a class="nav-cta" href="{% url 'signup' %}">Start Free</a>
+      {% endif %}
+    </nav>
+  </header>
+
+  {% if messages %}
+    <div class="messages">
+      {% for message in messages %}
+        <div class="message">{{ message }}</div>
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  <main>{% block content %}{% endblock %}</main>
+
+  <footer class="site-footer">
+    <div class="footer-grid">
+      <div class="footer-col-brand">
+        <div class="footer-brand">Inviteora<span class="brand-dot">.</span></div>
+        <p class="muted small">Beautiful invitations for life's most meaningful celebrations.</p>
+        <div class="footer-socials" aria-label="Social channels">
+          {% if social_links.instagram %}
+            <a href="{{ social_links.instagram }}" target="_blank" rel="noopener">Instagram</a>
+          {% else %}
+            <span class="social-unconfigured" title="Configure SOCIAL_INSTAGRAM_URL in environment">Instagram</span>
+          {% endif %}
+          {% if social_links.facebook %}
+            <a href="{{ social_links.facebook }}" target="_blank" rel="noopener">Facebook</a>
+          {% else %}
+            <span class="social-unconfigured" title="Configure SOCIAL_FACEBOOK_URL in environment">Facebook</span>
+          {% endif %}
+          {% if social_links.pinterest %}
+            <a href="{{ social_links.pinterest }}" target="_blank" rel="noopener">Pinterest</a>
+          {% else %}
+            <span class="social-unconfigured" title="Configure SOCIAL_PINTEREST_URL in environment">Pinterest</span>
+          {% endif %}
+        </div>
+      </div>
+      <div class="footer-col">
+        <h4>Explore</h4>
+        <a href="{% url 'home' %}">Home</a>
+        <a href="{% url 'template_list' %}">Explore Designs</a>
+        <a href="{% url 'video_template_gallery' %}">Video Invitations</a>
+        <a href="{% url 'studio_blank' %}">Start Creating</a>
+        <a href="{% url 'about' %}">About Us</a>
+        <a href="{% url 'contact' %}">Contact</a>
+      </div>
+      <div class="footer-col">
+        <h4>Categories</h4>
+        <a href="{% url 'category_detail' 'wedding' %}">Wedding</a>
+        <a href="{% url 'category_detail' 'engagement' %}">Engagement</a>
+        <a href="{% url 'category_detail' 'haldi' %}">Haldi</a>
+        <a href="{% url 'category_detail' 'mehndi' %}">Mehndi</a>
+        <a href="{% url 'category_detail' 'baby-shower' %}">Baby Shower</a>
+        <a href="{% url 'category_detail' 'birthday' %}">Birthday</a>
+      </div>
+      <div class="footer-col">
+        <h4>Resources</h4>
+        <a href="{% url 'faqs' %}">FAQs</a>
+        <a href="{% url 'privacy' %}">Privacy Policy</a>
+        <a href="{% url 'terms' %}">Terms &amp; Conditions</a>
+        {% if user.is_authenticated %}
+          <a href="{% url 'my_designs' %}">My Designs</a>
+        {% else %}
+          <a href="{% url 'login' %}">Log In</a>
+        {% endif %}
+      </div>
+    </div>
+    <div class="footer-bottom">
+      <span>&copy; {% now "Y" %} Inviteora. All rights reserved.</span>
+      <span>Designed with Django, HTML5, CSS3 &amp; Fabric.js</span>
+    </div>
+  </footer>
+
+  <!-- Quick Preview Modal -->
+  <div id="quick-preview-modal" class="modal-backdrop" hidden>
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <button type="button" class="modal-close" data-close-modal aria-label="Close preview">&times;</button>
+      <div class="modal-grid">
+        <div class="modal-stage">
+          <div class="modal-card-frame">
+            <div class="modal-art-layer" data-modal-art></div>
+            <div class="modal-sample-overlay">
+              <span class="sample-blessing" data-modal-sample-blessing></span>
+              <h3 class="sample-hosts" data-modal-sample-hosts></h3>
+              <span class="sample-date" data-modal-sample-date></span>
+            </div>
+          </div>
+        </div>
+        <div class="modal-details">
+          <span class="tag" data-modal-cat></span>
+          <h2 data-modal-title></h2>
+          <p class="modal-subtitle" data-modal-subtitle></p>
+          <p class="muted" data-modal-desc></p>
+          <div class="modal-meta">
+            <div><small>PALETTE</small><strong data-modal-palette></strong></div>
+            <div><small>EXPORT</small><strong>HD PNG · JPG · Print PDF</strong></div>
+          </div>
+          <div class="modal-actions">
+            <a class="button button-dark full" data-modal-cta href="#">Customize This Design &rarr;</a>
+            <button type="button" class="button button-light full" data-close-modal>Continue Browsing</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script src="{% static 'js/card-artwork.js' %}"></script>
+  <script src="{% static 'js/site.js' %}"></script>
+  {% block scripts %}{% endblock %}
+</body>
+</html>

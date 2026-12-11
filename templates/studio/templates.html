@@ -1,0 +1,96 @@
+{% extends "base.html" %}
+{% block title %}{% if active_category %}{{ active_category.name }} Invitations{% else %}Invitation Gallery{% endif %} — Inviteora{% endblock %}
+{% block content %}
+<section class="page-intro">
+  <p class="eyebrow">THE INVITATION MARKETPLACE</p>
+  <div class="intro-flex">
+    <div>
+      <h1>{% if active_category %}{{ active_category.name }} invitations{% else %}Find your perfect invitation.{% endif %}</h1>
+      <p class="muted">{{ active_category.description|default:"Handcrafted designs for Indian weddings, pre-wedding ceremonies, baby celebrations & milestones." }}</p>
+    </div>
+    <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+      <a class="button button-dark" href="{% url 'create_design' %}">+ Create a Blank Design</a>
+      <span class="result-pill">{{ result_count }} design{{ result_count|pluralize }}</span>
+    </div>
+  </div>
+
+  <!-- Search, Orientation, Sort & Status Bar -->
+  <form class="marketplace-toolbar" method="get" action="{% if active_category %}{% url 'category_detail' active_category.slug %}{% else %}{% url 'template_list' %}{% endif %}">
+    <div class="search-box">
+      <input type="search" name="q" value="{{ search_query }}" placeholder="Search templates, motifs, colors (e.g. marigold, mughal, cradle, pink)...">
+      {% if selected_palette %}<input type="hidden" name="palette" value="{{ selected_palette }}">{% endif %}
+      {% if filter_mode and filter_mode != 'all' %}<input type="hidden" name="filter" value="{{ filter_mode }}">{% endif %}
+      {% if selected_orientation %}<input type="hidden" name="orientation" value="{{ selected_orientation }}">{% endif %}
+      <select name="sort" onchange="this.form.submit()" aria-label="Sort templates" style="border:1px solid #d7cfc2;border-radius:8px;padding:8px 10px;background:#fff;font-size:13px;">
+        <option value="default" {% if sort_mode == 'default' %}selected{% endif %}>Sort: Recommended</option>
+        <option value="featured" {% if sort_mode == 'featured' %}selected{% endif %}>Sort: Featured</option>
+        <option value="trending" {% if sort_mode == 'trending' %}selected{% endif %}>Sort: Trending</option>
+        <option value="newest" {% if sort_mode == 'newest' %}selected{% endif %}>Sort: Newest</option>
+        <option value="free" {% if sort_mode == 'free' %}selected{% endif %}>Sort: Free First</option>
+        <option value="name" {% if sort_mode == 'name' %}selected{% endif %}>Sort: A–Z</option>
+      </select>
+      <button type="submit">Search</button>
+    </div>
+    <div class="status-pills">
+      <a class="status-pill {% if filter_mode == 'all' or not filter_mode %}active{% endif %}"
+         href="?{% if search_query %}q={{ search_query|urlencode }}&{% endif %}{% if selected_palette %}palette={{ selected_palette|urlencode }}&{% endif %}{% if selected_orientation %}orientation={{ selected_orientation|urlencode }}{% endif %}">All</a>
+      <a class="status-pill {% if filter_mode == 'featured' %}active{% endif %}"
+         href="?filter=featured{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_palette %}&palette={{ selected_palette|urlencode }}{% endif %}">Featured</a>
+      <a class="status-pill {% if filter_mode == 'trending' %}active{% endif %}"
+         href="?filter=trending{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_palette %}&palette={{ selected_palette|urlencode }}{% endif %}">Trending</a>
+      <a class="status-pill {% if filter_mode == 'new' %}active{% endif %}"
+         href="?filter=new{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_palette %}&palette={{ selected_palette|urlencode }}{% endif %}">New</a>
+      <a class="status-pill {% if filter_mode == 'premium' %}active{% endif %}"
+         href="?filter=premium{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_palette %}&palette={{ selected_palette|urlencode }}{% endif %}">Premium</a>
+      <a class="status-pill {% if filter_mode == 'free' %}active{% endif %}"
+         href="?filter=free{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if selected_palette %}&palette={{ selected_palette|urlencode }}{% endif %}">Free</a>
+      <a class="status-pill {% if filter_mode == 'favorites' %}active{% endif %}"
+         href="?filter=favorites{% if search_query %}&q={{ search_query|urlencode }}{% endif %}">&#9829; Favorites</a>
+    </div>
+  </form>
+
+  <!-- Orientation Pills -->
+  <div class="palette-filter-bar" style="margin-top:8px">
+    <span class="palette-label">SIZE:</span>
+    <a class="palette-chip small {% if not selected_orientation %}active{% endif %}" href="?{% if search_query %}q={{ search_query|urlencode }}&{% endif %}{% if filter_mode and filter_mode != 'all' %}filter={{ filter_mode }}&{% endif %}{% if selected_palette %}palette={{ selected_palette|urlencode }}{% endif %}">All Dimensions</a>
+    <a class="palette-chip small {% if selected_orientation == 'portrait' %}active{% endif %}" href="?orientation=portrait{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if filter_mode and filter_mode != 'all' %}&filter={{ filter_mode }}{% endif %}">Portrait</a>
+    <a class="palette-chip small {% if selected_orientation == 'landscape' %}active{% endif %}" href="?orientation=landscape{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if filter_mode and filter_mode != 'all' %}&filter={{ filter_mode }}{% endif %}">Landscape</a>
+    <a class="palette-chip small {% if selected_orientation == 'square' %}active{% endif %}" href="?orientation=square{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if filter_mode and filter_mode != 'all' %}&filter={{ filter_mode }}{% endif %}">Square</a>
+  </div>
+
+  <!-- Category Filters -->
+  <div class="filter-row">
+    <a class="filter-chip {% if not selected_category and not active_category %}active{% endif %}" href="{% url 'template_list' %}">All Categories</a>
+    {% for c in categories %}
+      <a class="filter-chip {% if active_category.slug == c.slug or selected_category == c.slug %}active{% endif %}"
+         href="{% url 'category_detail' c.slug %}">
+        <span>{{ c.icon }}</span> {{ c.name }} <small>({{ c.template_count }})</small>
+      </a>
+    {% endfor %}
+  </div>
+
+  <!-- Color Palette Filter -->
+  <div class="palette-filter-bar">
+    <span class="palette-label">PALETTE:</span>
+    <a class="palette-chip small {% if not selected_palette %}active{% endif %}" href="{% if active_category %}{% url 'category_detail' active_category.slug %}{% else %}{% url 'template_list' %}{% endif %}">Any</a>
+    {% for p in palettes %}
+      <a class="palette-chip small {% if selected_palette == p %}active{% endif %}"
+         href="?palette={{ p|urlencode }}{% if search_query %}&q={{ search_query|urlencode }}{% endif %}{% if filter_mode and filter_mode != 'all' %}&filter={{ filter_mode }}{% endif %}">{{ p }}</a>
+    {% endfor %}
+  </div>
+</section>
+
+<section class="catalog">
+  <div class="template-grid">
+    {% for t in templates %}
+      {% include "studio/includes/template_card.html" %}
+    {% empty %}
+      <div class="empty full-span">
+        <h3>No matching templates found.</h3>
+        <p class="muted">Try clearing your search or choosing another category or palette.</p>
+        <a class="button button-dark" href="{% url 'template_list' %}">Reset All Filters</a>
+      </div>
+    {% endfor %}
+  </div>
+</section>
+{% endblock %}

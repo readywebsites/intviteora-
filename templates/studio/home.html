@@ -1,0 +1,416 @@
+{% extends "base.html" %}
+{% block content %}
+<!-- HERO -->
+<section class="hero">
+  <div class="hero-copy-col">
+    <p class="eyebrow">INVITEORA DESIGN STUDIO</p>
+    <h1>Luxury invitations,<br><em>crafted by you.</em></h1>
+    <p class="hero-copy">Explore 50+ bespoke Indian &amp; modern invitation templates — from Mughal palaces and marigold Haldi to watercolor florals and baby cradles. Personalize every detail on our interactive canvas and download in HD PNG, JPG, or Print PDF.</p>
+    <div class="hero-cta-row">
+      <button type="button" class="button button-dark" id="open-create-design-modal">+ Create Blank Design</button>
+      <a class="button button-light" href="{% url 'template_list' %}">Explore Marketplace &nearr;</a>
+    </div>
+    <form class="hero-search" method="get" action="{% url 'template_list' %}">
+      <input type="search" name="q" placeholder="Search 'Marigold Haldi', 'Mughal', 'Cradle', 'Gujarati', 'Pink'...">
+      <button type="submit">Search Designs</button>
+    </form>
+  </div>
+
+  <div class="hero-showcase">
+    {% for t in trending|slice:":3" %}
+      <a class="hero-card-stack hero-stack-{{ forloop.counter }}" href="{% url 'editor' t.slug %}?template_id={{ t.id }}">
+        <div class="mini-card-art" data-card-art="{{ t.design_json }}"></div>
+        <div class="mini-card-overlay" style="color:{{ t.text_color }}">
+          <span class="mini-blessing" style="color:{{ t.accent_color }}">{{ t.default_data.top_blessing|default:"INVITATION" }}</span>
+          <strong class="mini-hosts" style="font-family:'{{ t.heading_font }}',serif">{{ t.default_data.host_names|default:t.title }}</strong>
+          <small class="mini-date" style="color:{{ t.accent_color }}">{{ t.default_data.event_date|default:"" }}</small>
+        </div>
+      </a>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- 6. CELEBRATION CATEGORIES SHOWCASE (17 CATEGORIES WITH UNIQUE PREVIEWS) -->
+<section class="section" id="occasions">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">OCCASIONS &amp; CEREMONIES</p>
+      <h2>Every Celebration Deserves a Beautiful Invitation</h2>
+      <p class="muted">Find the perfect design for every unforgettable moment.</p>
+    </div>
+    <a class="text-link" href="{% url 'template_list' %}">View all designs &rarr;</a>
+  </div>
+
+  <div class="category-showcase-grid">
+    {% for c in categories %}
+      <article class="cat-showcase-card">
+        <a class="cat-preview-box" href="{% url 'category_detail' c.slug %}">
+          {% if c.preview_json %}
+            <div class="cat-mini-card">
+              <div class="mini-card-art" data-card-art="{{ c.preview_json }}"></div>
+              <div class="mini-card-overlay" style="color:{{ c.preview_text_color }}">
+                <span class="mini-blessing" style="color:{{ c.preview_accent_color }}">{{ c.preview_blessing }}</span>
+                <strong class="mini-hosts" style="font-family:'{{ c.preview_heading_font }}',serif">{{ c.preview_hosts }}</strong>
+              </div>
+            </div>
+          {% else %}
+            <div class="category-icon" style="color:{{ c.accent_color }}">{{ c.icon }}</div>
+          {% endif %}
+        </a>
+        <div class="cat-showcase-body">
+          <div class="cat-title-row">
+            <h3>{% if c.slug == 'chhathi' %}Chhathi Ceremony{% else %}{{ c.name }}{% endif %}</h3>
+            <span class="cat-count">{{ c.template_count }}</span>
+          </div>
+          <p>{{ c.description }}</p>
+          <a class="cat-explore-btn" href="{% url 'category_detail' c.slug %}">Explore &rarr;</a>
+        </div>
+      </article>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- 7. TRENDING INVITATION DESIGNS -->
+<section class="section section-tinted" id="trending">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">TRENDING COLLECTION</p>
+      <h2>Designs Everyone Is Falling In Love With</h2>
+      <p class="muted">Discover our most-loved invitation designs.</p>
+    </div>
+    <a class="text-link" href="{% url 'template_list' %}?filter=trending">Browse full marketplace &rarr;</a>
+  </div>
+
+  <div class="trending-filter-tabs" role="tablist" aria-label="Filter trending designs">
+    <button type="button" class="status-pill active" data-trending-filter="all">All</button>
+    <button type="button" class="status-pill" data-trending-filter="wedding">Wedding</button>
+    <button type="button" class="status-pill" data-trending-filter="engagement">Engagement</button>
+    <button type="button" class="status-pill" data-trending-filter="haldi">Haldi</button>
+    <button type="button" class="status-pill" data-trending-filter="mehndi">Mehndi</button>
+    <button type="button" class="status-pill" data-trending-filter="baby">Baby</button>
+    <button type="button" class="status-pill" data-trending-filter="birthday">Birthday</button>
+  </div>
+
+  <div class="template-grid" id="trending-grid">
+    {% for t in trending %}
+      <div class="trending-item-wrap" data-trending-group="{{ t.filter_group }}">
+        {% include "studio/includes/template_card.html" %}
+      </div>
+    {% endfor %}
+  </div>
+</section>
+
+<!-- NEW DESIGNS FROM DATABASE -->
+<section class="section" data-reveal>
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">FRESH FROM THE STUDIO</p>
+      <h2>New Invitation Designs</h2>
+      <p class="muted">Recently added templates ready to customize in the design studio.</p>
+    </div>
+    <a class="text-link" href="{% url 'template_list' %}?filter=new">Explore all new designs &rarr;</a>
+  </div>
+  <div class="template-grid">
+    {% for t in newest %}
+      {% include "studio/includes/template_card.html" %}
+    {% endfor %}
+  </div>
+</section>
+
+<!-- 8. FEATURED DESIGN SHOWCASE (EDITORIAL FULL-WIDTH) -->
+<section class="editorial-showcase">
+  <div class="editorial-inner">
+    <div class="editorial-copy">
+      <p class="eyebrow">CURATED WEDDING SUITES</p>
+      <h2>More Than Just an Invitation</h2>
+      <p class="editorial-desc">Turn your special moments into timeless memories with designs crafted to make every celebration unforgettable.</p>
+      <div class="editorial-highlights">
+        <span>&#10022; Coordinated Wedding, Haldi &amp; Reception Suites</span>
+        <span>&#10022; Editable Gold Foil Borders &amp; Royal Arches</span>
+        <span>&#10022; High-Resolution Print &amp; Digital Sharing</span>
+      </div>
+      <div class="hero-cta-row" style="margin-top:24px">
+        <a class="button button-dark" href="{% url 'category_detail' 'wedding' %}">Explore Wedding Suites &rarr;</a>
+        <a class="button button-light" href="{% url 'studio_blank' %}">Open Design Studio</a>
+      </div>
+    </div>
+
+    <div class="editorial-composition">
+      <div class="floral-halo" aria-hidden="true"></div>
+      {% for st in showcase_suite %}
+        <a class="suite-card suite-card-{{ forloop.counter }}" href="{% url 'editor' st.slug %}?template_id={{ st.id }}">
+          <div class="mini-card-art" data-card-art="{{ st.design_json }}"></div>
+          <div class="mini-card-overlay" style="color:{{ st.text_color }}">
+            <span class="mini-blessing" style="color:{{ st.accent_color }}">{{ st.default_data.top_blessing|default:st.category.name }}</span>
+            <strong class="mini-hosts" style="font-family:'{{ st.heading_font }}',serif">{{ st.default_data.host_names|default:st.title }}</strong>
+            <small class="mini-date" style="color:{{ st.accent_color }}">{{ st.default_data.event_date|default:"" }}</small>
+          </div>
+        </a>
+      {% endfor %}
+    </div>
+  </div>
+</section>
+
+<!-- 9. HOW IT WORKS -->
+<section class="section section-dark" id="how">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">SIMPLE BY DESIGN</p>
+      <h2>Create your invitation in three effortless steps.</h2>
+    </div>
+  </div>
+  <div class="steps">
+    <div class="step">
+      <div class="step-head"><span class="step-icon">&#10047;</span><b>01</b></div>
+      <h3>Choose Your Design</h3>
+      <p class="muted">Explore beautifully crafted invitation templates.</p>
+    </div>
+    <div class="step">
+      <div class="step-head"><span class="step-icon">&#9998;</span><b>02</b></div>
+      <h3>Make It Yours</h3>
+      <p class="muted">Personalize names, photos, dates, colors and details.</p>
+    </div>
+    <div class="step">
+      <div class="step-head"><span class="step-icon">&#8681;</span><b>03</b></div>
+      <h3>Download &amp; Share</h3>
+      <p class="muted">Download your invitation and share it with family and friends.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 10. WHY CHOOSE INVITEORA (ALTERNATING LAYOUT) -->
+<section class="section" id="why-inviteora">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">DESIGNED FOR CELEBRATIONS</p>
+      <h2>Why Choose Inviteora</h2>
+      <p class="muted">Thoughtful tools built specifically for Indian &amp; modern milestone celebrations.</p>
+    </div>
+  </div>
+
+  <div class="why-rows">
+    <div class="why-row" data-reveal>
+      <div class="why-visual why-visual-a">
+        {% if why_cards.0 %}
+          <div class="why-card-mockup">
+            <div class="mini-card-art" data-card-art="{{ why_cards.0.design_json }}"></div>
+            <div class="mini-card-overlay" style="color:{{ why_cards.0.text_color }}">
+              <span class="mini-blessing" style="color:{{ why_cards.0.accent_color }}">{{ why_cards.0.default_data.top_blessing }}</span>
+              <strong class="mini-hosts" style="font-family:'{{ why_cards.0.heading_font }}',serif">{{ why_cards.0.default_data.host_names }}</strong>
+            </div>
+          </div>
+        {% endif %}
+        <div class="why-badge-card">
+          <span>52+ Curated Templates</span>
+          <strong>Professionally Crafted</strong>
+          <small>Royal Arches · Watercolor Florals · Marigold Garlands</small>
+        </div>
+      </div>
+      <div class="why-text">
+        <span class="tag">01 &middot; STUDIO CRAFT</span>
+        <h3>Professionally Designed Invitations</h3>
+        <p class="muted">Every template is composed with balanced typography, ornamental Indian borders, watercolor florals, and cohesive color harmonies.</p>
+        <h3>Beautiful Designs for Every Occasion</h3>
+        <p class="muted">From Grand Weddings, Haldi, and Mehndi to Chhathi, Naming Ceremonies, Housewarmings, Pujan, and Birthdays.</p>
+      </div>
+    </div>
+
+    <div class="why-row why-row-reverse" data-reveal>
+      <div class="why-visual why-visual-b">
+        {% if why_cards.1 %}
+          <div class="why-card-mockup">
+            <div class="mini-card-art" data-card-art="{{ why_cards.1.design_json }}"></div>
+            <div class="mini-card-overlay" style="color:{{ why_cards.1.text_color }}">
+              <span class="mini-blessing" style="color:{{ why_cards.1.accent_color }}">{{ why_cards.1.default_data.top_blessing }}</span>
+              <strong class="mini-hosts" style="font-family:'{{ why_cards.1.heading_font }}',serif">{{ why_cards.1.default_data.host_names }}</strong>
+            </div>
+          </div>
+        {% endif %}
+        <div class="why-badge-card">
+          <span>Drag &amp; Drop Canvas</span>
+          <strong>Full Creative Control</strong>
+          <small>Layers · Elements · Frames · Fonts · Colors</small>
+        </div>
+      </div>
+      <div class="why-text">
+        <span class="tag">02 &middot; CANVA-STYLE EDITOR</span>
+        <h3>Easy-to-Use Design Studio</h3>
+        <p class="muted">Move, resize, rotate, group, lock, and reorder layers freely — start from a template or build from scratch on a blank canvas.</p>
+        <h3>Personal Photo Uploads</h3>
+        <p class="muted">Upload couple portraits, baby photos, or family logos and drop them seamlessly into Circle, Royal Arch, Floral, or Heart frames.</p>
+      </div>
+    </div>
+
+    <div class="why-row" data-reveal>
+      <div class="why-visual why-visual-c">
+        {% if why_cards.2 %}
+          <div class="why-card-mockup">
+            <div class="mini-card-art" data-card-art="{{ why_cards.2.design_json }}"></div>
+            <div class="mini-card-overlay" style="color:{{ why_cards.2.text_color }}">
+              <span class="mini-blessing" style="color:{{ why_cards.2.accent_color }}">{{ why_cards.2.default_data.top_blessing }}</span>
+              <strong class="mini-hosts" style="font-family:'{{ why_cards.2.heading_font }}',serif">{{ why_cards.2.default_data.host_names }}</strong>
+            </div>
+          </div>
+        {% endif %}
+        <div class="why-badge-card">
+          <span>3x HD PNG · JPG · PDF</span>
+          <strong>English · ગુજરાતી · हिन्दी</strong>
+          <small>Crisp Unicode Text &amp; Print-Ready Exports</small>
+        </div>
+      </div>
+      <div class="why-text">
+        <span class="tag">03 &middot; MULTILINGUAL &amp; PRINT READY</span>
+        <h3>Gujarati, Hindi &amp; English Support</h3>
+        <p class="muted">Write authentic Gujarati કંકોત્રી and Hindi निमंत्रण invitations with dedicated regional fonts and one-click blessings.</p>
+        <h3>High-Resolution Downloads</h3>
+        <p class="muted">Export crisp 3x high-resolution PNG and JPG images for WhatsApp or print-ready multi-page PDF documents.</p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 11. LANGUAGE SUPPORT SHOWCASE -->
+<section class="section section-tinted" id="languages">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">MULTILINGUAL TYPOGRAPHY</p>
+      <h2>Your Celebrations. Your Language.</h2>
+      <p class="muted">Create authentic invitations in English, Gujarati, and Hindi with dedicated fonts rendered right on the canvas.</p>
+    </div>
+    <a class="text-link" href="{% url 'studio_blank' %}">Try in Studio &rarr;</a>
+  </div>
+
+  <div class="lang-grid">
+    <a class="lang-card lang-en" href="{% url 'editor' 'luxury-floral-wedding' %}">
+      <div class="lang-card-inner" style="background:#fbf6ee;color:#3c2a1e;border-color:#b88a44">
+        <span class="lang-pill">ENGLISH INVITATION</span>
+        <p class="lang-blessing" style="color:#b88a44">TOGETHER WITH THEIR FAMILIES</p>
+        <h3 style="font-family:'Playfair Display',serif">Kabir &amp; Meera</h3>
+        <p class="lang-script" style="font-family:'Great Vibes',cursive">Request the honour of your presence</p>
+        <small style="color:#b88a44">SATURDAY, 24 JANUARY 2027 · UDAIPUR</small>
+      </div>
+    </a>
+
+    <a class="lang-card lang-gu" href="{% url 'editor' 'traditional-gujarati-wedding' %}">
+      <div class="lang-card-inner" style="background:#7d141d;color:#fff4df;border-color:#f2b84b">
+        <span class="lang-pill dark">ગુજરાતી આમંત્રણ</span>
+        <p class="lang-blessing" style="color:#f2b84b;font-family:'Noto Serif Gujarati',serif">|| શ્રી ગણેશાય નમઃ ||</p>
+        <h3 style="font-family:'Noto Sans Gujarati',serif">દેવ અને કાવ્યા</h3>
+        <p class="lang-script" style="font-family:'Hind Vadodara',sans-serif">શુભ લગ્ન કંકોત્રી · આપની ઉપસ્થિતિ અમારા પ્રસંગની શોભા વધારશે</p>
+        <small style="color:#f2b84b">રવિવાર, ૭ ફેબ્રુઆરી ૨૦૨૭ · સુરત</small>
+      </div>
+    </a>
+
+    <a class="lang-card lang-hi" href="{% url 'editor' 'royal-indian-wedding' %}">
+      <div class="lang-card-inner" style="background:#5c0a14;color:#fdf2df;border-color:#e5be73">
+        <span class="lang-pill dark">हिन्दी निमंत्रण</span>
+        <p class="lang-blessing" style="color:#e5be73;font-family:'Noto Serif Devanagari',serif">|| श्री गणेशाय नमः ||</p>
+        <h3 style="font-family:'Noto Sans Devanagari',serif">आरव एवं अनन्या</h3>
+        <p class="lang-script" style="font-family:'Kalam',cursive">शुभ विवाह समारोह में आपका स्नेहभरा आमंत्रण है</p>
+        <small style="color:#e5be73">रविवार, 18 फरवरी 2027 · जयपुर</small>
+      </div>
+    </a>
+  </div>
+</section>
+
+<!-- 12. VIDEO INVITATION PROMOTION (HONEST COMING SOON PREVIEW) -->
+<section class="section video-promo">
+  <div class="video-promo-box">
+    <div class="video-promo-copy">
+      <span class="coming-soon-badge">COMING SOON &middot; ANIMATED INVITES</span>
+      <h2>Bring Your Invitations to Life</h2>
+      <p class="muted">Make your celebration even more special with beautiful animated video invitations. Our video motion builder is currently in development — in the meantime, create and download crisp digital cards and shareable web invites today.</p>
+      <div class="hero-cta-row">
+        <button type="button" class="button button-dark" id="btn-video-coming-soon">Explore Video Invitations</button>
+        <a class="button button-light" href="{% url 'template_list' %}">Design Digital Card Now &rarr;</a>
+      </div>
+      <p id="video-soon-note" class="muted small" hidden>Animated MP4 video exports are coming soon! You can create, customize, and share HD digital cards right now in the Inviteora Studio.</p>
+    </div>
+
+    <div class="video-mockup">
+      <div class="video-frame">
+        <div class="video-shimmer"></div>
+        <span class="play-badge">&#9654;</span>
+        <p class="video-caption">Animated Motion Preview<br><small>Video Invitations Coming Soon</small></p>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- 13. PLATFORM BENEFITS SECTION (NO INVENTED TESTIMONIALS) -->
+<section class="section">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">THE INVITEORA PROMISE</p>
+      <h2>Crafted for Meaningful Celebrations</h2>
+      <p class="muted">Everything you need to design invitations with confidence — without complex software.</p>
+    </div>
+  </div>
+  <div class="benefits-grid">
+    <div class="benefit-card">
+      <span class="benefit-icon">&#10022;</span>
+      <h3>True Creative Freedom</h3>
+      <p class="muted">Unlike rigid form-only card makers, every border, flower, text block, and photo on the Inviteora canvas is freely movable, resizable, and editable.</p>
+    </div>
+    <div class="benefit-card">
+      <span class="benefit-icon">&#9729;</span>
+      <h3>Autosave &amp; Multi-Page Suites</h3>
+      <p class="muted">Create matching Save the Date, Haldi, Mehndi, and Wedding pages in one project with automatic cloud saving and version snapshots.</p>
+    </div>
+    <div class="benefit-card">
+      <span class="benefit-icon">&#9873;</span>
+      <h3>Authentic Indian Traditions</h3>
+      <p class="muted">Dedicated artwork for Kalash, Ganesh, Marigold Torans, Mughal Arches, Jhula Cradles, plus native Gujarati &amp; Hindi font support.</p>
+    </div>
+    <div class="benefit-card">
+      <span class="benefit-icon">&#128228;</span>
+      <h3>Print &amp; Share Ready</h3>
+      <p class="muted">Export crisp 3x HD PNG and JPG files for instant WhatsApp sharing, download print-ready PDFs, or share a live digital invitation link.</p>
+    </div>
+  </div>
+</section>
+
+<!-- 14. FINAL CTA SECTION -->
+<section class="final-cta">
+  <div class="final-cta-inner">
+    <p class="eyebrow" style="color:#f0c869">START YOUR CELEBRATION</p>
+    <h2>Your Perfect Invitation Starts Here.</h2>
+    <p>Explore beautiful designs and create an invitation that feels uniquely yours.</p>
+    <div class="final-cta-buttons">
+      <a class="button button-gold" href="{% url 'template_list' %}">Explore Designs</a>
+      <a class="button button-white-outline" href="{% url 'studio_blank' %}">Start Creating</a>
+    </div>
+  </div>
+</section>
+
+<!-- Create Design Size Picker Modal -->
+<div id="create-design-modal" class="modal-backdrop" hidden>
+  <div class="modal-card create-size-modal" role="dialog" aria-modal="true">
+    <button type="button" class="modal-close" data-close-create>&times;</button>
+    <div style="padding:28px">
+      <p class="eyebrow">CREATE FROM SCRATCH</p>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <h2 style="margin:0">Choose your blank canvas size.</h2>
+        <a class="text-link" href="{% url 'template_list' %}">Or Choose a Template &rarr;</a>
+      </div>
+      <p class="muted small" style="margin-bottom:16px">Start with an empty editable canvas or pick custom dimensions. Add text, photos, florals, borders &amp; backgrounds.</p>
+      <div class="size-picker-grid">
+        {% for sp in size_presets %}
+          <a class="size-picker-tile" href="{% url 'studio_blank' %}?width={{ sp.width }}&height={{ sp.height }}&preset={{ sp.name|urlencode }}&blank=1">
+            <strong>{{ sp.name }}</strong>
+            <small>{{ sp.label }}</small>
+          </a>
+        {% endfor %}
+      </div>
+      <form class="custom-size-bar" method="get" action="{% url 'studio_blank' %}">
+        <input type="hidden" name="preset" value="Custom Size">
+        <input type="hidden" name="blank" value="1">
+        <input type="number" name="width" min="120" max="4000" value="500" placeholder="Width (px)" required>
+        <span>&times;</span>
+        <input type="number" name="height" min="120" max="4000" value="700" placeholder="Height (px)" required>
+        <button type="submit" class="button button-dark">Open Blank Canvas &rarr;</button>
+      </form>
+    </div>
+  </div>
+</div>
+{% endblock %}

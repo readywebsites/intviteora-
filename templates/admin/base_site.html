@@ -1,0 +1,246 @@
+{% extends "admin/base.html" %}
+{% load static %}
+
+{% block title %}{% if title %}{{ title }} | {% endif %}Inviteora Admin{% endblock %}
+
+{% block extrahead %}
+{{ block.super }}
+<style>
+  :root {
+    --inv-bg: #f6f4ef;
+    --inv-card: #ffffff;
+    --inv-ink: #1f1915;
+    --inv-muted: #6b6056;
+    --inv-border: #e4ddd2;
+    --inv-gold: #c89d54;
+    --inv-gold-dark: #a47932;
+    --inv-accent: #4a0e17;
+    --inv-green: #15803d;
+    --inv-amber: #b45309;
+    --inv-red: #b91c1c;
+  }
+
+  #header {
+    background: linear-gradient(120deg, #1b1714 0%, #3d0f17 100%);
+    color: #fff;
+    border-bottom: 2px solid var(--inv-gold);
+  }
+  #branding h1, #branding h1 a:link, #branding h1 a:visited {
+    color: #fff;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+  }
+  .inv-top-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-left: 20px;
+    align-items: center;
+  }
+  .inv-top-nav a {
+    color: #f3e9dc;
+    text-decoration: none;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 5px 11px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.08);
+    transition: all .15s;
+  }
+  .inv-top-nav a:hover {
+    background: var(--inv-gold);
+    color: #1b1714;
+  }
+  .inv-top-nav a.inv-cta {
+    background: var(--inv-gold);
+    color: #1b1714;
+  }
+
+  .inv-page { max-width: 1320px; }
+  .inv-header-bar {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    margin-bottom: 20px;
+  }
+  .inv-header-bar h1 {
+    margin: 0 0 4px;
+    font-size: 24px;
+    color: var(--inv-ink);
+    font-weight: 700;
+  }
+  .inv-sub { margin: 0; color: var(--inv-muted); font-size: 13.5px; }
+
+  .inv-btn-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
+  .inv-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 9px 15px;
+    border-radius: 9px;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid var(--inv-border);
+    background: var(--inv-card);
+    color: var(--inv-ink);
+    cursor: pointer;
+    transition: all .15s;
+  }
+  .inv-btn:hover { border-color: var(--inv-ink); }
+  .inv-btn-primary {
+    background: #1b1714;
+    border-color: #1b1714;
+    color: #f6dcb0 !important;
+  }
+  .inv-btn-primary:hover { background: #342923; }
+  .inv-btn-gold {
+    background: var(--inv-gold);
+    border-color: var(--inv-gold);
+    color: #1b1714 !important;
+  }
+  .inv-btn-gold:hover { background: #b5893f; }
+  .inv-btn-sm { padding: 5px 10px; font-size: 12px; border-radius: 7px; }
+  .inv-btn-danger { color: var(--inv-red); border-color: #fecaca; background: #fef2f2; }
+  .inv-btn-danger:hover { background: #fee2e2; border-color: var(--inv-red); }
+
+  .inv-kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+    gap: 14px;
+    margin-bottom: 24px;
+  }
+  .inv-kpi-card {
+    background: var(--inv-card);
+    border: 1px solid var(--inv-border);
+    border-radius: 12px;
+    padding: 16px;
+    box-shadow: 0 4px 14px rgba(27, 23, 20, 0.04);
+  }
+  .inv-kpi-label { font-size: 11.5px; text-transform: uppercase; letter-spacing: .04em; color: var(--inv-muted); font-weight: 700; }
+  .inv-kpi-value { font-size: 28px; font-weight: 800; color: var(--inv-ink); margin-top: 6px; line-height: 1.1; }
+  .inv-kpi-card.is-green .inv-kpi-value { color: var(--inv-green); }
+  .inv-kpi-card.is-amber .inv-kpi-value { color: var(--inv-amber); }
+
+  .inv-card {
+    background: var(--inv-card);
+    border: 1px solid var(--inv-border);
+    border-radius: 14px;
+    padding: 18px 20px;
+    box-shadow: 0 4px 16px rgba(27, 23, 20, 0.04);
+    margin-bottom: 20px;
+  }
+  .inv-card-head {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .inv-card-head h2 { margin: 0; font-size: 16.5px; color: var(--inv-ink); font-weight: 700; }
+
+  .inv-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .inv-table th {
+    text-align: left;
+    padding: 10px 10px;
+    border-bottom: 2px solid var(--inv-border);
+    color: var(--inv-muted);
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: .04em;
+  }
+  .inv-table td {
+    padding: 10px 10px;
+    border-bottom: 1px solid #f0ebe3;
+    vertical-align: middle;
+  }
+  .inv-thumb {
+    width: 48px;
+    height: 60px;
+    object-fit: cover;
+    border-radius: 7px;
+    border: 1px solid var(--inv-border);
+    background: #140f0c;
+    display: block;
+  }
+  .inv-thumb-placeholder {
+    width: 48px;
+    height: 60px;
+    border-radius: 7px;
+    background: #f3ede2;
+    border: 1px solid var(--inv-border);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+  }
+
+  .inv-pill {
+    display: inline-block;
+    padding: 3px 9px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 700;
+  }
+  .inv-pill-published { background: #dcfce7; color: #166534; }
+  .inv-pill-draft { background: #fef3c7; color: #92400e; }
+  .inv-pill-cat { background: #f3ede2; color: #3c2a1e; }
+  .inv-pill-video { background: #ede9fe; color: #5b21b6; }
+  .inv-pill-animated { background: #fce7f3; color: #9d174d; }
+  .inv-pill-image { background: #e0f2fe; color: #075985; }
+
+  .inv-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 11, 9, 0.72);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    z-index: 9999;
+    padding: 20px;
+  }
+  .inv-modal-backdrop.is-open { display: flex; }
+  .inv-modal-box {
+    background: #1b1714;
+    color: #fff;
+    border-radius: 14px;
+    max-width: 680px;
+    width: 100%;
+    padding: 18px;
+    box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+  }
+  .inv-modal-stage {
+    background: #000;
+    border-radius: 10px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-height: 280px;
+    max-height: 70vh;
+    overflow: hidden;
+  }
+  .inv-modal-stage video, .inv-modal-stage img { max-width: 100%; max-height: 66vh; display: block; }
+</style>
+{% endblock %}
+
+{% block branding %}
+<div style="display:flex;align-items:center;flex-wrap:wrap;">
+  <h1 id="site-name"><a href="{% url 'admin:index' %}">Inviteora Studio Admin</a></h1>
+  {% if user.is_authenticated and user.is_staff %}
+  <nav class="inv-top-nav" aria-label="Quick Admin Navigation">
+    <a href="{% url 'admin:index' %}">Dashboard</a>
+    <a href="{% url 'admin:admin_templates_hub' %}">Templates</a>
+    <a class="inv-cta" href="{% url 'admin:admin_template_upload' %}">+ Upload Template</a>
+    <a href="{% url 'admin:admin_template_bulk_upload' %}">Bulk Upload</a>
+    <a href="{% url 'admin:studio_category_changelist' %}">Categories</a>
+    <a href="{% url 'admin:admin_media_library' %}">Media</a>
+    <a href="{% url 'admin:admin_site_settings' %}">Settings</a>
+  </nav>
+  {% endif %}
+</div>
+{% endblock %}
+
+{% block nav-global %}{% endblock %}

@@ -1,0 +1,23 @@
+{% extends "base.html" %}
+{% block title %}{{ page_title }} — Inviteora{% endblock %}
+{% block content %}
+<section class="page-intro">
+  <p class="eyebrow">{{ page_eyebrow }}</p>
+  <h1>{{ page_title }}</h1>
+  <p class="muted" style="max-width:680px">{{ page_subtitle }}</p>
+</section>
+<section class="section" style="padding-top:20px">
+  <div class="info-page-card">
+    {% for block in sections %}
+      <div class="info-block">
+        <h2>{{ block.heading }}</h2>
+        <p class="muted">{{ block.body }}</p>
+      </div>
+    {% endfor %}
+    <div style="margin-top:24px;display:flex;gap:12px;flex-wrap:wrap">
+      <a class="button button-dark" href="{% url 'template_list' %}">Explore Designs</a>
+      <a class="button button-light" href="{% url 'studio_blank' %}">Start Creating</a>
+    </div>
+  </div>
+</section>
+{% endblock %}

@@ -1,0 +1,601 @@
+{% load static %}
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{{ video_boot.title }} — Inviteora Video Studio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Alex+Brush&family=Caveat:wght@400;600;700&family=Cinzel:wght@500;700&family=Cormorant+Garamond:ital,wght@0,500;0,600;0,700;1,500&family=DM+Sans:wght@400;500;600;700&family=Dancing+Script:wght@500;700&family=Great+Vibes&family=Hind+Vadodara:wght@400;600;700&family=Kalam:wght@400;700&family=Montserrat:wght@400;600;700&family=Noto+Sans+Devanagari:wght@400;600;700&family=Noto+Sans+Gujarati:wght@400;600;700&family=Noto+Serif+Devanagari:wght@500;700&family=Noto+Serif+Gujarati:wght@500;700&family=Playfair+Display:ital,wght@0,500;0,600;0,700;1,500&family=Poppins:wght@400;500;600;700&family=Rozha+One&family=Yatra+One&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="{% static 'css/video_studio.css' %}">
+  {% if custom_font_faces %}
+  <style id="vs-custom-fonts">
+    {% for cf in custom_font_faces %}
+    @font-face {
+      font-family: '{{ cf.family }}';
+      src: url('{{ cf.font_file_url }}');
+      font-display: swap;
+    }
+    {% endfor %}
+  </style>
+  {% endif %}
+</head>
+<body class="vs-app">
+  {% csrf_token %}
+
+  <!-- TOP TOOLBAR -->
+  <header class="vs-topbar">
+    <div class="vs-top-left">
+      <a class="vs-brand" href="{% url 'home' %}" title="Inviteora Home"><span class="vs-brand-mark">i</span></a>
+      <a class="vs-nav-link" href="{% url 'video_template_gallery' %}">Video Templates</a>
+      <a class="vs-nav-link" href="{% url 'my_designs' %}">My Designs</a>
+      <span class="vs-sep"></span>
+      <input id="vs-project-title" class="vs-title-input" type="text" value="{{ video_boot.title }}" aria-label="Video project title">
+      <select id="vs-aspect-select" class="vs-top-select" aria-label="Canvas aspect ratio">
+        <option value="9:16" {% if video_boot.aspect_ratio == '9:16' %}selected{% endif %}>9:16 Reels / Story</option>
+        <option value="16:9" {% if video_boot.aspect_ratio == '16:9' %}selected{% endif %}>16:9 Widescreen</option>
+        <option value="1:1" {% if video_boot.aspect_ratio == '1:1' %}selected{% endif %}>1:1 Square</option>
+      </select>
+    </div>
+
+    <div class="vs-top-center">
+      <button type="button" id="vs-btn-undo" class="vs-icon-btn" title="Undo" disabled>&#8630; Undo</button>
+      <button type="button" id="vs-btn-redo" class="vs-icon-btn" title="Redo" disabled>&#8631; Redo</button>
+      <span class="vs-sep"></span>
+      <button type="button" id="vs-btn-zoom-out" class="vs-icon-btn" title="Zoom Out">&minus;</button>
+      <span id="vs-zoom-label" class="vs-zoom-pill">100%</span>
+      <button type="button" id="vs-btn-zoom-in" class="vs-icon-btn" title="Zoom In">+</button>
+      <button type="button" id="vs-btn-zoom-fit" class="vs-icon-btn" title="Fit Stage">Fit</button>
+      <button type="button" id="vs-btn-fullscreen" class="vs-icon-btn" title="Full-Screen Preview">&#x26F6; Fullscreen</button>
+    </div>
+
+    <div class="vs-top-right">
+      <span id="vs-save-status" class="vs-save-pill">Ready</span>
+      <button type="button" id="vs-btn-save" class="vs-btn vs-btn-outline">Save</button>
+      <button type="button" id="vs-btn-save-new" class="vs-btn vs-btn-outline">Save New</button>
+      <button type="button" id="vs-btn-export-open" class="vs-btn vs-btn-gold">&#11015; Export MP4</button>
+      <button type="button" id="vs-btn-share" class="vs-btn vs-btn-light">Share</button>
+    </div>
+  </header>
+
+  <!-- MAIN WORKSPACE -->
+  <div class="vs-main">
+    <!-- LEFT RAIL (11 VIDEO STUDIO SECTIONS) -->
+    <aside class="vs-rail" aria-label="Video Editor Sections">
+      <button type="button" class="vs-rail-btn active" data-rail="templates"><span>Templates</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="elements"><span>Elements</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="animated"><span>Animated</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="text"><span>Text</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="photos"><span>Photos</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="videos"><span>Videos</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="uploads"><span>Uploads</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="backgrounds"><span>Backgrounds</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="music"><span>Music</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="stickers"><span>Stickers</span></button>
+      <button type="button" class="vs-rail-btn" data-rail="transitions"><span>Transitions</span></button>
+    </aside>
+
+    <!-- LEFT DRAWER -->
+    <section id="vs-drawer" class="vs-drawer">
+      <div class="vs-drawer-head">
+        <h2 id="vs-drawer-title">Templates</h2>
+        <button type="button" id="vs-drawer-toggle" class="vs-mini-btn" title="Collapse Panel">&lsaquo;</button>
+      </div>
+
+      <!-- 1. TEMPLATES -->
+      <div class="vs-panel" data-panel="templates">
+        <input id="vs-tpl-search" class="vs-input" type="search" placeholder="Search video templates...">
+        <select id="vs-tpl-cat" class="vs-select">
+          <option value="all">All Categories</option>
+          {% for cat in template_categories %}
+            <option value="{{ cat.slug }}">{% if cat.slug == 'chhathi' %}Chhathi Ceremony{% else %}{{ cat.name }}{% endif %}</option>
+          {% endfor %}
+        </select>
+        <div id="vs-tpl-grid" class="vs-grid-2"></div>
+      </div>
+
+      <!-- 2. ELEMENTS -->
+      <div class="vs-panel" data-panel="elements" hidden>
+        <input id="vs-el-search" class="vs-input" type="search" placeholder="Search floral, gold, border, ring...">
+        <div class="vs-subhead">BASIC SHAPES</div>
+        <div class="vs-grid-3">
+          <button type="button" class="vs-chip-btn" data-add-shape="rect">Rectangle</button>
+          <button type="button" class="vs-chip-btn" data-add-shape="circle">Circle</button>
+          <button type="button" class="vs-chip-btn" data-add-shape="frame">Gold Frame</button>
+        </div>
+        <div class="vs-subhead">DECORATIVE ELEMENTS</div>
+        <div id="vs-el-grid" class="vs-grid-3"></div>
+      </div>
+
+      <!-- 3. ANIMATED ELEMENTS -->
+      <div class="vs-panel" data-panel="animated" hidden>
+        <p class="vs-hint">Click to add animated motifs or apply full-screen particle effects to the active scene.</p>
+        <div class="vs-subhead">SCENE PARTICLE &amp; FRAME EFFECTS</div>
+        <div class="vs-grid-2">
+          <button type="button" class="vs-chip-btn" data-scene-effect="floating_flowers">Floating Flowers</button>
+          <button type="button" class="vs-chip-btn" data-scene-effect="falling_petals">Falling Petals</button>
+          <button type="button" class="vs-chip-btn" data-scene-effect="golden_particles">Golden Particles</button>
+          <button type="button" class="vs-chip-btn" data-scene-effect="confetti">Confetti</button>
+          <button type="button" class="vs-chip-btn" data-scene-effect="fireworks">Fireworks</button>
+          <button type="button" class="vs-chip-btn" data-scene-effect="animated_frames">Animated Frames</button>
+          <button type="button" class="vs-chip-btn" data-scene-effect="none">Clear Effect</button>
+        </div>
+        <div class="vs-subhead">ANIMATED GRAPHICS &amp; FRAMES</div>
+        <div id="vs-animated-grid" class="vs-grid-2"></div>
+      </div>
+
+      <!-- 4. TEXT -->
+      <div class="vs-panel" data-panel="text" hidden>
+        <button type="button" class="vs-text-preset" data-add-vtext="heading"><strong>Add Animated Heading</strong><small>Playfair Display &middot; Zoom In</small></button>
+        <button type="button" class="vs-text-preset" data-add-vtext="subheading"><strong>Add Subheading</strong><small>Cormorant Garamond &middot; Slide Up</small></button>
+        <button type="button" class="vs-text-preset" data-add-vtext="body"><strong>Add Event Details</strong><small>DM Sans &middot; Fade In</small></button>
+        <button type="button" class="vs-text-preset" data-add-vtext="script"><strong>Add Calligraphy Script</strong><small>Great Vibes &middot; Text Reveal</small></button>
+
+        <div class="vs-subhead">GUJARATI &amp; HINDI PRESETS</div>
+        <div class="vs-stack">
+          <button type="button" class="vs-chip-btn" data-add-utext="|| શ્રી ગણેશાય નમઃ ||" data-ufont="Noto Serif Gujarati">|| શ્રી ગણેશાય નમઃ ||</button>
+          <button type="button" class="vs-chip-btn" data-add-utext="શુભ લગ્ન કંકોત્રી" data-ufont="Noto Sans Gujarati">શુભ લગ્ન કંકોત્રી</button>
+          <button type="button" class="vs-chip-btn" data-add-utext="|| श्री गणेशाय नमः ||" data-ufont="Noto Serif Devanagari">|| श्री गणेशाय नमः ||</button>
+          <button type="button" class="vs-chip-btn" data-add-utext="शुभ विवाह निमंत्रण" data-ufont="Noto Sans Devanagari">शुभ विवाह निमंत्रण</button>
+        </div>
+      </div>
+
+      <!-- 5. PHOTOS -->
+      <div class="vs-panel" data-panel="photos" hidden>
+        <input id="vs-photo-search" class="vs-input" type="search" placeholder="Search illustrations & photos...">
+        <div id="vs-photo-grid" class="vs-grid-2"></div>
+      </div>
+
+      <!-- 6. VIDEOS -->
+      <div class="vs-panel" data-panel="videos" hidden>
+        <p class="vs-hint">Choose whether clicking a clip adds an interactive video layer or sets the scene background.</p>
+        <div class="vs-subhead">INSERT MODE</div>
+        <select id="vs-video-add-mode" class="vs-select">
+          <option value="layer">Add as Video Layer (Resizable)</option>
+          <option value="background">Set as Scene Background</option>
+        </select>
+        <div id="vs-video-grid" class="vs-grid-2"></div>
+      </div>
+
+      <!-- 7. UPLOADS -->
+      <div class="vs-panel" data-panel="uploads" hidden>
+        <label class="vs-upload-box" for="vs-upload-media">
+          <strong>Upload Photo or Video (MP4 / WebM)</strong>
+          <span>JPG, PNG, SVG, WebP, MP4, WebM</span>
+        </label>
+        <input id="vs-upload-media" type="file" accept=".jpg,.jpeg,.png,.webp,.svg,.mp4,.webm,.mov,image/*,video/*" hidden>
+        <div id="vs-upload-msg" class="vs-hint"></div>
+        <div id="vs-upload-grid" class="vs-grid-2"></div>
+      </div>
+
+      <!-- 8. BACKGROUNDS -->
+      <div class="vs-panel" data-panel="backgrounds" hidden>
+        <div class="vs-subhead">BACKGROUND TYPE &amp; FIT</div>
+        <div class="vs-row-2">
+          <div>
+            <label class="vs-lbl">Type</label>
+            <select id="vs-bg-type-sel" class="vs-select">
+              <option value="gradient">Gradient</option>
+              <option value="color">Solid Colour</option>
+              <option value="image">Image</option>
+              <option value="video">Video</option>
+              <option value="transparent">Transparent</option>
+            </select>
+          </div>
+          <div>
+            <label class="vs-lbl">Media Fit</label>
+            <select id="vs-bg-fit-sel" class="vs-select">
+              <option value="cover">Cover</option>
+              <option value="contain">Contain</option>
+              <option value="fill">Fill</option>
+            </select>
+          </div>
+        </div>
+        <div class="vs-subhead">REPLACE BACKGROUND MEDIA</div>
+        <label class="vs-mini-btn" style="display:block;text-align:center;margin-bottom:8px;cursor:pointer">
+          Upload / Replace Bg Image or Video
+          <input id="vs-bg-upload" type="file" accept="image/*,video/*" hidden>
+        </label>
+        <div class="vs-subhead">SCENE GRADIENT PRESETS</div>
+        <div class="vs-grid-2" id="vs-bg-presets">
+          <button type="button" class="vs-bg-swatch" data-bg1="#580c16" data-bg2="#240409" style="background:linear-gradient(135deg,#580c16,#240409)">Royal Crimson</button>
+          <button type="button" class="vs-bg-swatch" data-bg1="#1e1b4b" data-bg2="#090720" style="background:linear-gradient(135deg,#1e1b4b,#090720)">Midnight Indigo</button>
+          <button type="button" class="vs-bg-swatch" data-bg1="#b45309" data-bg2="#78350f" style="background:linear-gradient(135deg,#b45309,#78350f)">Haldi Marigold</button>
+          <button type="button" class="vs-bg-swatch" data-bg1="#064e3b" data-bg2="#022c22" style="background:linear-gradient(135deg,#064e3b,#022c22)">Mehndi Emerald</button>
+          <button type="button" class="vs-bg-swatch" data-bg1="#831843" data-bg2="#500724" style="background:linear-gradient(135deg,#831843,#500724)">Blush Rose</button>
+          <button type="button" class="vs-bg-swatch" data-bg1="#fbf6ee" data-bg2="#e7d6ba" style="background:linear-gradient(135deg,#fbf6ee,#e7d6ba);color:#241d17">Ivory Gold</button>
+        </div>
+        <div class="vs-subhead">BACKGROUND MOTION</div>
+        <select id="vs-bg-motion-sel" class="vs-select">
+          <option value="none">None</option>
+          <option value="ken_burns_in">Ken Burns Zoom In</option>
+          <option value="ken_burns_out">Ken Burns Zoom Out</option>
+          <option value="pan_left">Gentle Pan Left</option>
+          <option value="pan_right">Gentle Pan Right</option>
+          <option value="shimmer">Luxury Shimmer</option>
+        </select>
+        <div class="vs-subhead">CUSTOM COLOURS</div>
+        <div class="vs-row-2">
+          <div><label class="vs-lbl">Primary</label><input id="vs-bg-col1" type="color" value="#580c16"></div>
+          <div><label class="vs-lbl">Secondary</label><input id="vs-bg-col2" type="color" value="#240409"></div>
+        </div>
+      </div>
+
+      <!-- 9. MUSIC & AUDIO EDITOR -->
+      <div class="vs-panel" data-panel="music" hidden>
+        <label class="vs-upload-box" for="vs-upload-audio">
+          <strong>+ Upload Background Music</strong>
+          <span>MP3, WAV, OGG, M4A, AAC (max 20 MB)</span>
+        </label>
+        <input id="vs-upload-audio" type="file" accept=".mp3,.wav,.ogg,.m4a,.aac,audio/*" hidden>
+        <div id="vs-audio-msg" class="vs-hint"></div>
+        <div class="vs-subhead">MUSIC LIBRARY (CLICK TO ADD TRACK)</div>
+        <div id="vs-audio-library" class="vs-stack"></div>
+      </div>
+
+      <!-- 10. STICKERS -->
+      <div class="vs-panel" data-panel="stickers" hidden>
+        <input id="vs-sticker-search" class="vs-input" type="search" placeholder="Search stickers...">
+        <div id="vs-sticker-grid" class="vs-grid-3"></div>
+      </div>
+
+      <!-- 11. TRANSITIONS -->
+      <div class="vs-panel" data-panel="transitions" hidden>
+        <p class="vs-hint">Select transition entering the currently active scene:</p>
+        <div class="vs-stack" id="vs-transition-list">
+          <button type="button" class="vs-chip-btn" data-trans="fade">Crossfade</button>
+          <button type="button" class="vs-chip-btn" data-trans="slide_left">Slide Left</button>
+          <button type="button" class="vs-chip-btn" data-trans="slide_right">Slide Right</button>
+          <button type="button" class="vs-chip-btn" data-trans="zoom">Zoom Dissolve</button>
+          <button type="button" class="vs-chip-btn" data-trans="wipe">Golden Wipe</button>
+          <button type="button" class="vs-chip-btn" data-trans="none">Cut (None)</button>
+        </div>
+        <label class="vs-lbl">Transition Duration (s)</label>
+        <input id="vs-trans-dur" type="range" min="0" max="2" step="0.1" value="0.6">
+        <span id="vs-trans-dur-val" class="vs-hint">0.6s</span>
+      </div>
+    </section>
+
+    <!-- CENTER STAGE + BOTTOM TIMELINE -->
+    <main class="vs-center">
+      <div id="vs-toast" class="vs-toast" hidden></div>
+
+      <div id="vs-viewport" class="vs-viewport">
+        <div id="vs-stage-wrap" class="vs-stage-wrap">
+          <canvas id="vs-canvas"></canvas>
+          <textarea id="vs-inline-text-editor" class="vs-inline-text-editor" hidden aria-label="Edit text directly on canvas"></textarea>
+          <div id="vs-selection-box" class="vs-selection-box" hidden>
+            <div class="vs-handle nw" data-handle="nw"></div>
+            <div class="vs-handle ne" data-handle="ne"></div>
+            <div class="vs-handle sw" data-handle="sw"></div>
+            <div class="vs-handle se" data-handle="se"></div>
+            <div class="vs-handle rot" data-handle="rot" title="Drag to rotate">&#8635;</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- TRANSPORT CONTROLS -->
+      <div class="vs-transport">
+        <div class="vs-trans-left">
+          <button type="button" id="vs-btn-play" class="vs-play-btn">&#9654; Play</button>
+          <button type="button" id="vs-btn-restart" class="vs-icon-btn">&#9198; Restart</button>
+          <button type="button" id="vs-btn-preview-all" class="vs-icon-btn">Preview Full Video</button>
+        </div>
+        <div class="vs-time-readout">
+          <span id="vs-cur-time">00:00.0</span> / <span id="vs-tot-time">00:12.0</span>
+        </div>
+        <div class="vs-trans-right">
+          <span id="vs-active-scene-label" class="vs-scene-pill">Scene 1</span>
+        </div>
+      </div>
+
+      <!-- MULTI-SCENE & MULTI-TRACK TIMELINE -->
+      <section class="vs-timeline" aria-label="Video Timeline">
+        <div class="vs-tl-header">
+          <div class="vs-tl-scenes" id="vs-scene-strip"></div>
+          <div class="vs-tl-scene-actions">
+            <button type="button" id="vs-btn-add-scene" class="vs-mini-btn">+ Scene</button>
+            <button type="button" id="vs-btn-dup-scene" class="vs-mini-btn">Duplicate</button>
+            <button type="button" id="vs-btn-del-scene" class="vs-mini-btn danger">Delete</button>
+          </div>
+        </div>
+
+        <div class="vs-tl-scrubber-row">
+          <span class="vs-tl-label">Playhead</span>
+          <input id="vs-playhead" type="range" min="0" max="12" step="0.05" value="0">
+        </div>
+
+        <div class="vs-tl-tracks" id="vs-tl-tracks">
+          <div id="vs-playhead-marker" class="vs-playhead-marker" aria-hidden="true"></div>
+          <div class="vs-track-row">
+            <span class="vs-tl-label">Video</span>
+            <div class="vs-track-lane" id="vs-lane-video"></div>
+          </div>
+          <div class="vs-track-row">
+            <span class="vs-tl-label">Text</span>
+            <div class="vs-track-lane" id="vs-lane-text"></div>
+          </div>
+          <div class="vs-track-row">
+            <span class="vs-tl-label">Images</span>
+            <div class="vs-track-lane" id="vs-lane-image"></div>
+          </div>
+          <div class="vs-track-row">
+            <span class="vs-tl-label">Animated</span>
+            <div class="vs-track-lane" id="vs-lane-animated"></div>
+          </div>
+          <div class="vs-track-row">
+            <span class="vs-tl-label">Audio</span>
+            <div class="vs-track-lane vs-audio-lane" id="vs-lane-audio"></div>
+          </div>
+          <div class="vs-track-row">
+            <span class="vs-tl-label">Bg</span>
+            <div class="vs-track-lane" id="vs-lane-background"></div>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <!-- RIGHT INSPECTOR (PROPERTIES & LAYERS) -->
+    <aside class="vs-inspector">
+      <div class="vs-insp-tabs">
+        <button type="button" class="vs-insp-tab active" data-insp="properties">Properties</button>
+        <button type="button" class="vs-insp-tab" data-insp="layers">Layers <span id="vs-layer-count">0</span></button>
+      </div>
+
+      <div id="vs-prop-panel" class="vs-insp-body">
+        <!-- SCENE SETTINGS (WHEN NO ELEMENT SELECTED OR ALWAYS ACCESSIBLE) -->
+        <div id="vs-scene-props" class="vs-prop-sec">
+          <div class="vs-subhead">SCENE &amp; EFFECTS</div>
+          <label class="vs-lbl">Scene Name</label>
+          <input id="vs-scene-name" class="vs-input" type="text" value="Scene 1">
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Duration (s)</label><input id="vs-scene-dur" class="vs-input" type="number" min="1" max="30" step="0.5" value="4"></div>
+            <div>
+              <label class="vs-lbl">Effect</label>
+              <select id="vs-scene-effect" class="vs-select">
+                <option value="none">None</option>
+                <option value="floating_flowers">Floating Flowers</option>
+                <option value="falling_petals">Falling Petals</option>
+                <option value="golden_particles">Golden Particles</option>
+                <option value="confetti">Confetti</option>
+                <option value="fireworks">Fireworks</option>
+                <option value="animated_frames">Animated Frames</option>
+              </select>
+            </div>
+          </div>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Effect Speed</label><input id="vs-effect-speed" type="range" min="0.3" max="2.5" step="0.1" value="1"></div>
+            <div><label class="vs-lbl">Intensity</label><input id="vs-effect-int" type="range" min="0.3" max="2.0" step="0.1" value="1"></div>
+          </div>
+        </div>
+
+        <!-- SELECTED AUDIO TRACK INSPECTOR -->
+        <div id="vs-audio-props" class="vs-prop-sec" hidden>
+          <div class="vs-subhead">AUDIO TRACK SETTINGS</div>
+          <strong id="vs-aud-name" style="font-size:13px">Track</strong>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Start Time (s)</label><input id="vs-aud-start" class="vs-input" type="number" min="0" max="120" step="0.1" value="0"></div>
+            <div><label class="vs-lbl">Volume</label><input id="vs-aud-vol" type="range" min="0" max="1.5" step="0.05" value="0.8"></div>
+          </div>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Trim Start (s)</label><input id="vs-aud-trim-s" class="vs-input" type="number" min="0" max="120" step="0.1" value="0"></div>
+            <div><label class="vs-lbl">Trim End (s)</label><input id="vs-aud-trim-e" class="vs-input" type="number" min="0.5" max="120" step="0.1" value="12"></div>
+          </div>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Fade In (s)</label><input id="vs-aud-fade-in" class="vs-input" type="number" min="0" max="5" step="0.1" value="0.6"></div>
+            <div><label class="vs-lbl">Fade Out (s)</label><input id="vs-aud-fade-out" class="vs-input" type="number" min="0" max="5" step="0.1" value="1.0"></div>
+          </div>
+          <div class="vs-row-2">
+            <button type="button" id="vs-aud-mute" class="vs-mini-btn">Mute / Unmute</button>
+            <button type="button" id="vs-aud-del" class="vs-mini-btn danger">Remove Track</button>
+          </div>
+        </div>
+
+        <!-- SELECTED CANVAS ELEMENT INSPECTOR -->
+        <div id="vs-el-props" class="vs-prop-sec" hidden>
+          <div class="vs-subhead">POSITION &amp; SIZE</div>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">X (px)</label><input id="vs-el-x" class="vs-input" type="number" step="1"></div>
+            <div><label class="vs-lbl">Y (px)</label><input id="vs-el-y" class="vs-input" type="number" step="1"></div>
+          </div>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Width</label><input id="vs-el-w" class="vs-input" type="number" min="10" step="1"></div>
+            <div><label class="vs-lbl">Height</label><input id="vs-el-h" class="vs-input" type="number" min="10" step="1"></div>
+          </div>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Rotation (&deg;)</label><input id="vs-el-rot" class="vs-input" type="number" min="-360" max="360" step="1"></div>
+            <div><label class="vs-lbl">Opacity</label><input id="vs-el-op" type="range" min="0.05" max="1" step="0.05" value="1"></div>
+          </div>
+
+          <div class="vs-subhead">ANIMATION &amp; TIMING</div>
+          <select id="vs-el-anim" class="vs-select">
+            <option value="none">None</option>
+            <option value="fade_in">Fade In</option>
+            <option value="fade_out">Fade Out</option>
+            <option value="fade_in_out">Fade In &amp; Out</option>
+            <option value="zoom_in">Zoom In</option>
+            <option value="zoom_out">Zoom Out</option>
+            <option value="slide_left">Slide In Left</option>
+            <option value="slide_right">Slide In Right</option>
+            <option value="slide_up">Slide In Up</option>
+            <option value="slide_down">Slide In Down</option>
+            <option value="rotate">Rotate Spin</option>
+            <option value="bounce">Bounce In</option>
+            <option value="text_reveal">Text Reveal</option>
+          </select>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Anim Duration (s)</label><input id="vs-el-anim-dur" class="vs-input" type="number" min="0.2" max="5" step="0.1" value="0.8"></div>
+            <div><label class="vs-lbl">Anim Speed</label><input id="vs-el-anim-spd" class="vs-input" type="number" min="0.2" max="3" step="0.1" value="1.0"></div>
+          </div>
+          <div class="vs-row-2">
+            <div><label class="vs-lbl">Show From (s)</label><input id="vs-el-start" class="vs-input" type="number" min="0" max="30" step="0.1" value="0"></div>
+            <div><label class="vs-lbl">Hide At (s)</label><input id="vs-el-end" class="vs-input" type="number" min="0.2" max="30" step="0.1" value="4"></div>
+          </div>
+
+          <!-- TEXT SPECIFIC -->
+          <div id="vs-el-text-box" hidden>
+            <div class="vs-subhead">FONT &amp; COLOUR SETTINGS</div>
+            <label class="vs-lbl">Text Content</label>
+            <textarea id="vs-el-text" class="vs-input" rows="2"></textarea>
+            <label class="vs-lbl">Font Family</label>
+            <select id="vs-el-font" class="vs-select">
+              {% for f in fonts %}
+                <option value="{{ f.family }}">{{ f.name }}</option>
+              {% endfor %}
+              <option value="Playfair Display">Playfair Display</option>
+              <option value="Cormorant Garamond">Cormorant Garamond</option>
+              <option value="DM Sans">DM Sans</option>
+              <option value="Poppins">Poppins</option>
+              <option value="Great Vibes">Great Vibes</option>
+              <option value="Noto Sans Gujarati">Noto Sans Gujarati (ગુજરાતી)</option>
+              <option value="Noto Serif Gujarati">Noto Serif Gujarati (ગુજરાતી)</option>
+              <option value="Hind Vadodara">Hind Vadodara (ગુજરાતી)</option>
+              <option value="Noto Sans Devanagari">Noto Sans Devanagari (हिन्दी)</option>
+              <option value="Noto Serif Devanagari">Noto Serif Devanagari (हिन्दी)</option>
+              <option value="Kalam">Kalam (हिन्दी)</option>
+              <option value="Rozha One">Rozha One (हिन्दी)</option>
+              <option value="Georgia">Georgia</option>
+            </select>
+            <div class="vs-row-2">
+              <div><label class="vs-lbl">Font Size</label><input id="vs-el-fsize" class="vs-input" type="number" min="10" max="240"></div>
+              <div><label class="vs-lbl">Text Colour</label><input id="vs-el-color" type="color" value="#ffffff"></div>
+            </div>
+            <div class="vs-row-2">
+              <button type="button" id="vs-el-bold" class="vs-mini-btn"><b>B</b> Bold</button>
+              <button type="button" id="vs-el-italic" class="vs-mini-btn"><i>I</i> Italic</button>
+            </div>
+            <div class="vs-row-2">
+              <div>
+                <label class="vs-lbl">Alignment</label>
+                <select id="vs-el-align" class="vs-select">
+                  <option value="center">Center</option>
+                  <option value="left">Left</option>
+                  <option value="right">Right</option>
+                </select>
+              </div>
+              <div>
+                <label class="vs-lbl">Line Height</label>
+                <input id="vs-el-lh" class="vs-input" type="number" min="0.8" max="3" step="0.05" value="1.25">
+              </div>
+            </div>
+            <div>
+              <label class="vs-lbl">Letter Spacing</label>
+              <input id="vs-el-ls" class="vs-input" type="number" min="-4" max="24" step="0.5" value="0">
+            </div>
+          </div>
+
+          <!-- IMAGE / MEDIA FRAME, CROP & REPLACE -->
+          <div id="vs-el-media-box" hidden>
+            <div class="vs-subhead">IMAGE / MEDIA CONTROLS</div>
+            <label class="vs-mini-btn" style="display:block;text-align:center;margin-bottom:6px;cursor:pointer">
+              Replace Image / Video
+              <input id="vs-el-replace-media" type="file" accept="image/*,video/*" hidden>
+            </label>
+            <div class="vs-row-2">
+              <div>
+                <label class="vs-lbl">Frame / Mask</label>
+                <select id="vs-el-mask-shape" class="vs-select">
+                  <option value="none">None (Rectangle)</option>
+                  <option value="rounded">Rounded Corners</option>
+                  <option value="circle">Circle Frame</option>
+                  <option value="oval">Oval Frame</option>
+                  <option value="arch">Royal Arch</option>
+                  <option value="heart">Heart Frame</option>
+                </select>
+              </div>
+              <div style="display:flex;align-items:flex-end">
+                <label class="vs-lbl" style="display:flex;align-items:center;gap:5px;padding-bottom:6px;cursor:pointer">
+                  <input id="vs-el-aspect-lock" type="checkbox" checked> Lock Aspect
+                </label>
+              </div>
+            </div>
+            <div class="vs-row-2">
+              <div><label class="vs-lbl">Crop Zoom</label><input id="vs-el-crop-zoom" type="range" min="1" max="2.5" step="0.05" value="1"></div>
+              <div style="display:flex;align-items:flex-end"><button type="button" id="vs-el-crop-reset" class="vs-mini-btn" style="width:100%">Reset Crop</button></div>
+            </div>
+            <div class="vs-row-2">
+              <div><label class="vs-lbl">Crop X</label><input id="vs-el-crop-x" type="range" min="0" max="1" step="0.02" value="0.5"></div>
+              <div><label class="vs-lbl">Crop Y</label><input id="vs-el-crop-y" type="range" min="0" max="1" step="0.02" value="0.5"></div>
+            </div>
+          </div>
+
+          <!-- VIDEO CLIP SPECIFIC -->
+          <div id="vs-el-video-box" hidden>
+            <div class="vs-subhead">VIDEO CLIP PLAYBACK</div>
+            <div class="vs-row-2">
+              <div><label class="vs-lbl">Trim Start (s)</label><input id="vs-vid-trim-s" class="vs-input" type="number" min="0" step="0.1" value="0"></div>
+              <div><label class="vs-lbl">Trim End (s)</label><input id="vs-vid-trim-e" class="vs-input" type="number" min="0.2" step="0.1" value="5"></div>
+            </div>
+            <div><label class="vs-lbl">Volume</label><input id="vs-vid-vol" type="range" min="0" max="1" step="0.05" value="0.9"></div>
+            <div class="vs-row-2">
+              <button type="button" id="vs-vid-mute" class="vs-mini-btn">Mute</button>
+              <button type="button" id="vs-vid-loop" class="vs-mini-btn">Loop: On</button>
+            </div>
+          </div>
+
+          <!-- SHAPE / NON-TEXT COLOUR -->
+          <div id="vs-el-color-box" hidden>
+            <div class="vs-subhead">COLOUR SETTINGS</div>
+            <div class="vs-row-2">
+              <div><label class="vs-lbl">Fill Colour</label><input id="vs-el-fill" type="color" value="#e5be73"></div>
+              <div><label class="vs-lbl">Stroke Colour</label><input id="vs-el-stroke" type="color" value="#e5be73"></div>
+            </div>
+          </div>
+
+          <div class="vs-row-2" style="margin-top:8px">
+            <button type="button" id="vs-el-dup" class="vs-mini-btn">Duplicate</button>
+            <button type="button" id="vs-el-del" class="vs-mini-btn danger">Delete</button>
+          </div>
+        </div>
+      </div>
+
+      <div id="vs-layers-panel" class="vs-insp-body" hidden>
+        <p class="vs-hint">Click to select, reorder layers, lock, or toggle visibility in the current scene.</p>
+        <div id="vs-layers-list" class="vs-stack"></div>
+      </div>
+    </aside>
+  </div>
+
+  <!-- MP4 EXPORT MODAL -->
+  <div id="vs-export-modal" class="vs-modal" hidden>
+    <div class="vs-modal-box">
+      <h3>Export MP4 Video Invitation</h3>
+      <p class="vs-hint">Render a real, playable H.264/AAC MP4 file with all fonts, animations, effects, and mixed audio tracks.</p>
+      <div class="vs-row-2" style="margin-top:10px">
+        <div>
+          <label class="vs-lbl">Resolution</label>
+          <select id="vs-exp-res" class="vs-select">
+            <option value="1080p">1080p Full HD</option>
+            <option value="720p">720p HD (Faster)</option>
+          </select>
+        </div>
+        <div>
+          <label class="vs-lbl">Aspect Ratio</label>
+          <select id="vs-exp-aspect" class="vs-select">
+            <option value="9:16">9:16 Vertical (Reels / Story)</option>
+            <option value="16:9">16:9 Landscape</option>
+            <option value="1:1">1:1 Square</option>
+          </select>
+        </div>
+      </div>
+      <div id="vs-exp-progress-wrap" hidden style="margin-top:14px">
+        <div class="vs-progress-bar"><div id="vs-exp-progress-fill"></div></div>
+        <p id="vs-exp-status" class="vs-hint" style="margin-top:6px">Preparing frames...</p>
+      </div>
+      <div id="vs-exp-done-wrap" hidden style="margin-top:14px">
+        <video id="vs-exp-result-video" controls playsinline style="width:100%;max-height:260px;border-radius:8px;background:#000"></video>
+        <a id="vs-exp-download-link" class="vs-btn vs-btn-gold full" style="display:block;text-align:center;margin-top:10px;text-decoration:none" download>Download MP4 File</a>
+      </div>
+      <div class="vs-row-2" style="margin-top:14px">
+        <button type="button" id="vs-exp-close" class="vs-btn vs-btn-outline">Close</button>
+        <button type="button" id="vs-exp-start" class="vs-btn vs-btn-dark">Render &amp; Download MP4</button>
+      </div>
+    </div>
+  </div>
+
+  {{ video_boot|json_script:"video-boot-data" }}
+  <script src="{% static 'js/video_compositor.js' %}"></script>
+  <script src="{% static 'js/video_studio.js' %}"></script>
+</body>
+</html>

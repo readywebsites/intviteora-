@@ -1,0 +1,122 @@
+{% extends "base.html" %}
+{% block title %}Create a Blank Design — Inviteora Studio{% endblock %}
+{% block content %}
+<section class="page-intro">
+  <p class="eyebrow">START CREATING</p>
+  <div class="intro-flex">
+    <div>
+      <h1>How would you like to start?</h1>
+      <p class="muted">Pick a handcrafted invitation template, start with a blank canvas in any print or social size, or define custom dimensions.</p>
+    </div>
+    <a class="button button-light" href="{% url 'my_designs' %}">My Designs &rarr;</a>
+  </div>
+
+  <!-- 3 STARTING OPTIONS -->
+  <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:16px;margin:22px 0 32px;">
+    <a href="{% url 'template_list' %}" class="create-choice-card" style="text-decoration:none;color:inherit;background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:8px;transition:transform .15s,border-color .15s;">
+      <span class="tag" style="align-self:flex-start;">Option 1</span>
+      <h3 style="margin:2px 0;font-size:20px;">Choose a Template</h3>
+      <p class="muted small" style="margin:0;">Start from 50+ Wedding, Haldi, Engagement, Baby Shower &amp; Birthday templates and customize everything.</p>
+      <span class="text-link" style="margin-top:auto;padding-top:8px;">Browse Templates &rarr;</span>
+    </a>
+
+    <a href="#blank-size-picker" class="create-choice-card" style="text-decoration:none;color:inherit;background:#1f1b18;color:#fff;border:1px solid #1f1b18;border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:8px;">
+      <span class="tag" style="align-self:flex-start;background:rgba(200,157,84,0.22);color:#f3d28f;border-color:rgba(200,157,84,0.4);">Option 2</span>
+      <h3 style="margin:2px 0;font-size:20px;color:#fff;">Create a Blank Design</h3>
+      <p class="small" style="margin:0;color:#d6cec5;">Open an empty editable canvas with zero preloaded elements. Add your own text, photos, florals &amp; backgrounds.</p>
+      <span style="margin-top:auto;padding-top:8px;color:#f3d28f;font-weight:700;font-size:13px;">Select Canvas Size &darr;</span>
+    </a>
+
+    <a href="#custom-size-panel" class="create-choice-card" style="text-decoration:none;color:inherit;background:#fff;border:1px solid var(--line);border-radius:16px;padding:22px;display:flex;flex-direction:column;gap:8px;">
+      <span class="tag" style="align-self:flex-start;">Option 3</span>
+      <h3 style="margin:2px 0;font-size:20px;">Choose a Custom Size</h3>
+      <p class="muted small" style="margin:0;">Enter exact pixel dimensions for custom print cards, banners, WhatsApp invites, or digital screens.</p>
+      <span class="text-link" style="margin-top:auto;padding-top:8px;">Enter Dimensions &darr;</span>
+    </a>
+  </div>
+</section>
+
+<section id="blank-size-picker" class="catalog" style="padding-top:0;">
+  <div style="background:#fff;border:1px solid var(--line);border-radius:18px;padding:26px;margin-bottom:24px;">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;margin-bottom:18px;">
+      <div>
+        <p class="eyebrow" style="margin:0 0 4px;">CANVAS SIZE SELECTION</p>
+        <h2 style="margin:0;">Create a Blank Design</h2>
+      </div>
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+        <span class="small muted" style="font-weight:700;">Starting Background:</span>
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;">
+          <input type="color" id="create-bg-color" value="#ffffff" style="width:34px;height:28px;border:1px solid var(--line);border-radius:6px;padding:2px;cursor:pointer;">
+          <span id="create-bg-label">#ffffff</span>
+        </label>
+        <button type="button" class="palette-chip small active" data-bg-swatch="#ffffff">White</button>
+        <button type="button" class="palette-chip small" data-bg-swatch="#fbf6ee">Ivory</button>
+        <button type="button" class="palette-chip small" data-bg-swatch="#fdf0f3">Blush</button>
+        <button type="button" class="palette-chip small" data-bg-swatch="#fff6d6">Haldi</button>
+        <button type="button" class="palette-chip small" data-bg-swatch="#1b1714">Midnight</button>
+      </div>
+    </div>
+
+    <div class="size-picker-grid">
+      {% for sp in size_presets %}
+        <a class="size-picker-tile create-preset-link"
+           href="{% url 'studio_blank' %}?width={{ sp.width }}&height={{ sp.height }}&preset={{ sp.name|urlencode }}&blank=1&bg=%23ffffff"
+           data-base-href="{% url 'studio_blank' %}?width={{ sp.width }}&height={{ sp.height }}&preset={{ sp.name|urlencode }}&blank=1">
+          <span class="tag" style="align-self:flex-start;margin-bottom:4px;">{{ sp.kind }}</span>
+          <strong>{{ sp.name }}</strong>
+          <small>{{ sp.label }} &middot; {{ sp.width }}&times;{{ sp.height }} px</small>
+        </a>
+      {% endfor %}
+    </div>
+  </div>
+
+  <div id="custom-size-panel" style="background:#fff;border:1px solid var(--line);border-radius:18px;padding:26px;">
+    <p class="eyebrow" style="margin:0 0 4px;">EXACT DIMENSIONS</p>
+    <h2 style="margin:0 0 12px;">Custom Size</h2>
+    <p class="muted small" style="margin:0 0 16px;">Enter any width and height between 120 px and 4000 px. Tip: 5×7 print at 300 DPI = 1500×2100 px (or 500×700 px canvas exports at 3× = 1500×2100 px).</p>
+    <form class="custom-size-bar" method="get" action="{% url 'studio_blank' %}" style="max-width:680px;flex-wrap:wrap;">
+      <input type="hidden" name="preset" value="Custom Size">
+      <input type="hidden" name="blank" value="1">
+      <input type="hidden" name="bg" id="create-custom-bg" value="#ffffff">
+      <input id="create-custom-w" type="number" name="width" min="120" max="4000" value="800" placeholder="Width (px)" required>
+      <span>&times;</span>
+      <input id="create-custom-h" type="number" name="height" min="120" max="4000" value="1000" placeholder="Height (px)" required>
+      <button type="button" id="create-swap-dims" class="button button-light">Swap W/H</button>
+      <button type="submit" class="button button-dark">Create Blank Canvas &rarr;</button>
+    </form>
+  </div>
+</section>
+
+<script>
+document.addEventListener("DOMContentLoaded", () => {
+  const bgPicker = document.getElementById("create-bg-color");
+  const bgLabel = document.getElementById("create-bg-label");
+  const customBg = document.getElementById("create-custom-bg");
+  const swatches = document.querySelectorAll("[data-bg-swatch]");
+  const presetLinks = document.querySelectorAll(".create-preset-link");
+
+  function syncBg(hex) {
+    if (bgPicker) bgPicker.value = hex;
+    if (bgLabel) bgLabel.textContent = hex;
+    if (customBg) customBg.value = hex;
+    swatches.forEach((b) => b.classList.toggle("active", b.dataset.bgSwatch === hex));
+    presetLinks.forEach((a) => {
+      a.href = `${a.dataset.baseHref}&bg=${encodeURIComponent(hex)}`;
+    });
+  }
+
+  bgPicker?.addEventListener("input", (e) => syncBg(e.target.value));
+  swatches.forEach((b) => b.addEventListener("click", () => syncBg(b.dataset.bgSwatch)));
+
+  document.getElementById("create-swap-dims")?.addEventListener("click", () => {
+    const wEl = document.getElementById("create-custom-w");
+    const hEl = document.getElementById("create-custom-h");
+    if (wEl && hEl) {
+      const tmp = wEl.value;
+      wEl.value = hEl.value;
+      hEl.value = tmp;
+    }
+  });
+});
+</script>
+{% endblock %}

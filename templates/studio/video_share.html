@@ -1,0 +1,70 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ project.title }} — Video Invitation{% endblock %}
+{% block content %}
+<section class="public-card-stage" style="padding:36px 5vw;text-align:center">
+  <p class="eyebrow">SHARED VIDEO INVITATION</p>
+  <h1 style="margin:4px 0 8px">{{ project.title }}</h1>
+  <p class="muted small">{{ project.aspect_ratio }} &middot; {{ project.duration|floatformat:1 }}s</p>
+
+  <div style="margin:20px auto;max-width:460px;background:#111;border-radius:14px;overflow:hidden;box-shadow:0 20px 55px rgba(0,0,0,0.28);padding:10px">
+    {% if latest_export and latest_export.video_file %}
+      <video src="{{ latest_export.video_file.url }}" controls playsinline style="width:100%;max-height:70vh;border-radius:8px;display:block"></video>
+    {% else %}
+      <canvas id="share-video-canvas" style="width:100%;max-height:70vh;border-radius:8px;display:block;margin:0 auto"></canvas>
+      <div style="padding:10px;display:flex;justify-content:center;gap:10px">
+        <button type="button" id="share-play-btn" class="button" style="background:#e5be73;color:#1b1714">&#9654; Play Video Invitation</button>
+      </div>
+    {% endif %}
+  </div>
+
+  <div class="public-card-actions" style="justify-content:center;display:flex;gap:10px;flex-wrap:wrap">
+    {% if latest_export and latest_export.video_file %}
+      <a class="button button-dark" href="{% url 'api_video_export_download' latest_export.pk %}">Download MP4</a>
+    {% endif %}
+    <a class="button button-light" href="{% url 'video_template_gallery' %}">Explore Video Templates</a>
+  </div>
+</section>
+{{ project_data|json_script:"shared-video-project-data" }}
+{% endblock %}
+
+{% block scripts %}
+<script src="{% static 'js/video_compositor.js' %}"></script>
+<script>
+document.addEventListener("DOMContentLoaded", async () => {
+  const c = document.getElementById("share-video-canvas");
+  const el = document.getElementById("shared-video-project-data");
+  if (!c || !el || !window.InviteoraVideoCompositor) return;
+  const proj = JSON.parse(el.textContent);
+  c.width = proj.width || 1080;
+  c.height = proj.height || 1920;
+  const comp = new window.InviteoraVideoCompositor(c, proj);
+  await comp.preloadAssets();
+  comp.renderAtTime(0.8);
+
+  let playing = false;
+  let raf = null;
+  let startTs = 0;
+  const btn = document.getElementById("share-play-btn");
+  const step = (ts) => {
+    if (!playing) return;
+    if (!startTs) startTs = ts;
+    const t = ((ts - startTs) / 1000) % Math.max(1, comp.getTotalDuration());
+    comp.renderAtTime(t);
+    raf = requestAnimationFrame(step);
+  };
+  btn?.addEventListener("click", () => {
+    playing = !playing;
+    btn.textContent = playing ? "❚❚ Pause" : "▶ Play Video Invitation";
+    if (playing) {
+      startTs = 0;
+      comp.startAudio(0);
+      raf = requestAnimationFrame(step);
+    } else {
+      cancelAnimationFrame(raf);
+      comp.stopAudio();
+    }
+  });
+});
+</script>
+{% endblock %}

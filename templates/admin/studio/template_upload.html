@@ -1,0 +1,488 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Dashboard</a> &rsaquo;
+  <a href="{% url 'admin:admin_templates_hub' %}">Templates</a> &rsaquo;
+  Universal Template Upload
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="inv-page" style="max-width:980px;">
+  <div class="inv-header-bar">
+    <div>
+      <h1>Universal Automatic Template Upload</h1>
+      <p class="inv-sub">Upload ANY invitation template (JPG, PNG, SVG, WebP, MP4, JSON, or ZIP). Category, dimensions, OCR text layers, photo/decor regions, and background reconstruction happen automatically.</p>
+    </div>
+    <div class="inv-btn-row">
+      <a class="inv-btn inv-btn-gold" href="{% url 'admin:admin_template_builder' %}">&#9998; Editable Template Builder</a>
+      <a class="inv-btn" href="{% url 'admin:admin_template_bulk_upload' %}">&#8682; Bulk Upload</a>
+      <a class="inv-btn" href="{% url 'admin:admin_templates_hub' %}">All Templates</a>
+    </div>
+  </div>
+
+  <!-- Processing Status Stepper -->
+  <div id="pipeline-stepper-card" class="inv-card" style="display:none;background:#faf8f4;border-color:#d8ccb8;">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+      <strong style="font-size:13.5px;color:#3c2a1e;">Automatic Processing Pipeline</strong>
+      <span id="pipeline-stage-note" style="font-size:12px;color:#7c6f62;">Preparing...</span>
+    </div>
+    <div id="pipeline-stages" style="display:flex;flex-wrap:wrap;gap:6px;">
+      <span class="inv-pill" data-stage="Uploading">1. Uploading</span>
+      <span class="inv-pill" data-stage="Analyzing">2. Analyzing</span>
+      <span class="inv-pill" data-stage="Detecting Text">3. Detecting Text</span>
+      <span class="inv-pill" data-stage="Detecting Images">4. Detecting Images</span>
+      <span class="inv-pill" data-stage="Preparing Layers">5. Preparing Layers</span>
+      <span class="inv-pill" data-stage="Reconstructing Background">6. Reconstructing BG</span>
+      <span class="inv-pill" data-stage="Ready for Review">7. Ready for Review</span>
+      <span class="inv-pill" data-stage="Published">8. Published</span>
+    </div>
+  </div>
+
+  <!-- Server-side fallback result banner (non-AJAX POST) -->
+  {% if upload_result and result_row %}
+  <div class="inv-card" id="server-upload-result" style="border-color:#86efac;background:#f0fdf4;">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:14px;">
+      <div style="display:flex;gap:14px;align-items:center;">
+        {% if result_row.thumbnail_url %}
+          <img class="inv-thumb" src="{{ result_row.thumbnail_url }}" alt="{{ result_row.title }}">
+        {% endif %}
+        <div>
+          <strong style="font-size:16px;color:#14532d;">{{ result_row.title }}</strong>
+          <div style="margin-top:4px;font-size:12.5px;color:#166534;">
+            Category: <strong>{{ result_row.category_name }}</strong> &middot;
+            Type: <strong>{{ result_row.template_type }}</strong> &middot;
+            Status: <strong>{{ result_row.status_label }}</strong>
+            {% if upload_result.duration %} &middot; Duration: <strong>{{ upload_result.duration|floatformat:1 }}s</strong>{% endif %}
+            &middot; Size: <strong>{{ upload_result.width }}&times;{{ upload_result.height }}</strong>
+          </div>
+          <div style="font-size:12px;color:#15803d;margin-top:2px;">{{ upload_result.detection.reason }}</div>
+        </div>
+      </div>
+      <div class="inv-btn-row">
+        {% if result_row.builder_url %}
+          <a class="inv-btn inv-btn-sm inv-btn-gold" href="{{ result_row.builder_url }}" target="_blank">Review &amp; Edit Layers &rarr;</a>
+        {% endif %}
+        <a class="inv-btn inv-btn-sm inv-btn-primary" href="{{ result_row.studio_url }}" target="_blank">Open in Customer Editor &rarr;</a>
+        <a class="inv-btn inv-btn-sm" href="{{ result_row.public_url }}" target="_blank">View on Website</a>
+      </div>
+    </div>
+  </div>
+  {% endif %}
+
+  <!-- Interactive AJAX Editable Preview & Review Card -->
+  <div id="ajax-review-card" class="inv-card" style="display:none;border-color:#86efac;background:#f0fdf4;">
+    <div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:flex-start;gap:16px;">
+      <div style="display:flex;gap:14px;align-items:flex-start;flex:1;min-width:260px;">
+        <img id="rev-thumb" class="inv-thumb" src="" alt="" style="display:none;width:88px;height:120px;object-fit:cover;border-radius:8px;border:1px solid #d1d5db;">
+        <div style="flex:1;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <strong id="rev-title-heading" style="font-size:16px;color:#14532d;"></strong>
+            <span id="rev-status-pill" class="inv-pill inv-pill-published"></span>
+          </div>
+          <div id="rev-meta" style="margin-top:5px;font-size:12.5px;color:#166534;"></div>
+          <div id="rev-metrics" style="margin-top:4px;font-size:12px;color:#374151;"></div>
+          <div id="rev-validation-box" style="margin-top:8px;font-size:12px;"></div>
+        </div>
+      </div>
+      <div class="inv-btn-row" id="rev-action-links"></div>
+    </div>
+
+    <div id="rev-quick-edit" style="margin-top:14px;padding-top:14px;border-top:1px solid #bbf7d0;">
+      <strong style="font-size:13px;color:#14532d;display:block;margin-bottom:8px;">Quick Verification &amp; Category Correction</strong>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;">
+        <div>
+          <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Template Title</label>
+          <input id="rev-edit-title" type="text" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+        </div>
+        <div>
+          <label style="display:block;font-size:11.5px;font-weight:700;margin-bottom:4px;">Category</label>
+          <select id="rev-edit-category" style="width:100%;box-sizing:border-box;padding:7px 9px;border:1px solid #cbd5e1;border-radius:6px;font-size:13px;">
+            {% for c in categories %}
+              <option value="{{ c.id }}">{{ c.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+      </div>
+
+      <div id="rev-ocr-items-wrap" style="display:none;margin-top:12px;">
+        <div style="font-size:12px;font-weight:700;color:#92400e;margin-bottom:6px;">
+          Low-Confidence OCR Regions Detected — verify or correct text below before publishing:
+        </div>
+        <div id="rev-ocr-items-list" style="display:grid;gap:8px;"></div>
+      </div>
+
+      <div style="margin-top:12px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+        <button type="button" id="rev-save-publish-btn" class="inv-btn inv-btn-gold inv-btn-sm">Save Corrections &amp; Publish</button>
+        <button type="button" id="rev-save-draft-btn" class="inv-btn inv-btn-sm">Save as Draft</button>
+        <span id="rev-save-msg" style="font-size:12px;color:#15803d;"></span>
+      </div>
+    </div>
+  </div>
+
+  <div id="ajax-error-card" class="inv-card" style="display:none;border-color:#fca5a5;background:#fef2f2;color:#991b1b;font-size:13px;"></div>
+
+  <form method="post" enctype="multipart/form-data" class="inv-card" id="central-upload-form">
+    {% csrf_token %}
+
+    <!-- ONE Universal Upload Dropzone -->
+    <div id="universal-dropzone" style="padding:26px 20px;border:2px dashed #c89d54;border-radius:12px;background:#faf7f0;text-align:center;">
+      <div style="font-size:28px;line-height:1;">&#10024;</div>
+      <div style="font-weight:700;font-size:15.5px;margin-top:6px;color:#2c2219;">
+        Drop ANY Invitation Template Here (One Universal Upload)
+      </div>
+      <div style="font-size:12.5px;color:#6b6056;margin:4px 0 12px;">
+        Supports JPG, JPEG, PNG, SVG, WebP, MP4, MOV, WebM, layered JSON &amp; ZIP bundles across all categories
+      </div>
+      <input id="id_universal_file" name="template_file" type="file"
+             accept=".jpg,.jpeg,.png,.svg,.webp,.mp4,.mov,.webm,.m4v,.ogv,.json,.zip,image/*,video/*"
+             style="max-width:100%;">
+      <div id="selected-file-chip" style="margin-top:8px;font-size:12px;color:#166534;font-weight:600;display:none;"></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:16px;">
+      <div>
+        <label for="id_title" style="display:block;font-weight:700;font-size:13px;margin-bottom:6px;">Template Name</label>
+        <input id="id_title" name="title" type="text" value="{{ form_values.title }}"
+               placeholder="Auto-filled from filename or enter custom name"
+               style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #d7cfc2;border-radius:8px;font-size:13.5px;">
+      </div>
+
+      <div>
+        <label for="id_category" style="display:block;font-weight:700;font-size:13px;margin-bottom:6px;">Category</label>
+        <select id="id_category" name="category"
+                style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #d7cfc2;border-radius:8px;font-size:13.5px;">
+          <option value="auto" {% if form_values.category == 'auto' or not form_values.category %}selected{% endif %}>Auto-Detect Category (Recommended)</option>
+          {% for c in categories %}
+            <option value="{{ c.id }}" data-slug="{{ c.slug }}" {% if form_values.category == c.id|stringformat:"s" %}selected{% endif %}>{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        <div id="category-detect-badge" style="margin-top:5px;font-size:11.5px;color:#6b6056;">
+          &#10024; Detected from filename, metadata &amp; OCR text inside the design.
+        </div>
+      </div>
+
+      <div>
+        <label for="id_status" style="display:block;font-weight:700;font-size:13px;margin-bottom:6px;">Publish Status</label>
+        <select id="id_status" name="status"
+                style="width:100%;box-sizing:border-box;padding:9px 11px;border:1px solid #d7cfc2;border-radius:8px;font-size:13.5px;">
+          <option value="published" {% if form_values.status == 'published' %}selected{% endif %}>Auto-Publish if Valid (Draft on Validation Failure)</option>
+          <option value="draft" {% if form_values.status == 'draft' %}selected{% endif %}>Save as Draft for Manual Review</option>
+        </select>
+      </div>
+    </div>
+
+    <details style="margin-top:16px;padding:12px 14px;border:1px solid #e5ddd0;border-radius:10px;background:#fcfaf6;">
+      <summary style="cursor:pointer;font-weight:700;font-size:13px;color:#4a3c30;">Advanced Options (Processing Mode, Separate Video/Assets, Description)</summary>
+      <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-top:12px;">
+        <div>
+          <label for="id_template_type" style="display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;">Template Type</label>
+          <select id="id_template_type" name="template_type"
+                  style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;font-size:13px;">
+            <option value="auto" selected>Auto-Detect (Recommended)</option>
+            <option value="image">Image / Card</option>
+            <option value="video">Video</option>
+            <option value="animated">Animated</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="id_template_mode" style="display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;">Processing Mode</label>
+          <select id="id_template_mode" name="template_mode"
+                  style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;font-size:13px;">
+            <option value="auto" selected>Universal Automatic (OCR + Visual Extraction + Layers)</option>
+            <option value="editable">Force Clean Background + Category Layers</option>
+            <option value="flattened">Preserve Single Flattened Image (Manual OCR later)</option>
+          </select>
+        </div>
+
+        <div>
+          <label for="id_template_files" style="display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;">Extra Assets / Audio / JSON</label>
+          <input id="id_template_files" name="template_files" type="file" multiple accept=".json,.zip,.png,.jpg,.jpeg,.webp,.svg,.mp3,.wav,.ogg,.m4a">
+        </div>
+      </div>
+
+      <div style="margin-top:12px;">
+        <label for="id_description" style="display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;">Description (Optional)</label>
+        <textarea id="id_description" name="description" rows="2" placeholder="Short description for gallery & search..."
+                  style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;font-size:13px;">{{ form_values.description }}</textarea>
+      </div>
+    </details>
+
+    <div style="margin-top:18px;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;">
+      <label style="font-size:12.5px;color:#6b6056;display:flex;align-items:center;gap:6px;">
+        <input type="checkbox" name="allow_duplicate" value="1"> Allow upload even if identical file already exists
+      </label>
+      <button type="submit" id="upload-submit-btn" class="inv-btn inv-btn-gold" style="padding:11px 22px;font-size:14px;">
+        Upload &amp; Process Automatically
+      </button>
+    </div>
+  </form>
+</div>
+
+<script>
+(function () {
+  const form = document.getElementById("central-upload-form");
+  const universalEl = document.getElementById("id_universal_file");
+  const titleEl = document.getElementById("id_title");
+  const catEl = document.getElementById("id_category");
+  const filesEl = document.getElementById("id_template_files");
+  const descEl = document.getElementById("id_description");
+  const badge = document.getElementById("category-detect-badge");
+  const fileChip = document.getElementById("selected-file-chip");
+  const submitBtn = document.getElementById("upload-submit-btn");
+
+  const stepperCard = document.getElementById("pipeline-stepper-card");
+  const stageNote = document.getElementById("pipeline-stage-note");
+  const reviewCard = document.getElementById("ajax-review-card");
+  const errorCard = document.getElementById("ajax-error-card");
+  const csrfToken = document.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
+
+  let userOverrodeCategory = false;
+  let userTypedTitle = Boolean(titleEl.value.trim());
+  let currentReviewUrl = "";
+  let currentModelKind = "invitation";
+  let timer = null;
+
+  titleEl.addEventListener("input", () => { userTypedTitle = Boolean(titleEl.value.trim()); scheduleDetect(); });
+  catEl.addEventListener("change", () => { userOverrodeCategory = catEl.value !== "auto"; });
+  descEl?.addEventListener("input", scheduleDetect);
+
+  universalEl.addEventListener("change", () => {
+    const f = universalEl.files && universalEl.files[0];
+    if (f) {
+      fileChip.style.display = "block";
+      fileChip.textContent = `Selected: ${f.name} (${Math.max(1, Math.round(f.size / 1024))} KB)`;
+    } else {
+      fileChip.style.display = "none";
+    }
+    scheduleDetect();
+  });
+
+  filesEl?.addEventListener("change", scheduleDetect);
+
+  function getPrimaryFilename() {
+    if (universalEl.files && universalEl.files[0]) return universalEl.files[0].name;
+    if (filesEl?.files && filesEl.files[0]) return filesEl.files[0].name;
+    return "";
+  }
+
+  function scheduleDetect() {
+    clearTimeout(timer);
+    timer = setTimeout(runDetect, 150);
+  }
+
+  async function runDetect() {
+    const filename = getPrimaryFilename();
+    const title = titleEl.value.trim();
+    const description = (descEl?.value || "").trim();
+    if (!filename && !title && !description) return;
+    try {
+      const url = `{% url 'admin:admin_detect_category_api' %}?filename=${encodeURIComponent(filename)}&title=${encodeURIComponent(title)}&description=${encodeURIComponent(description)}`;
+      const resp = await fetch(url);
+      if (!resp.ok) return;
+      const data = await resp.json();
+      if (!userTypedTitle && data.suggested_title) titleEl.value = data.suggested_title;
+      if (!userOverrodeCategory && data.category_id) {
+        catEl.value = "auto";
+        badge.innerHTML = `&#10024; Filename hint: <strong>${data.category_name}</strong> (${data.reason})`;
+      }
+    } catch (_err) {}
+  }
+
+  function highlightStages(activeOrDoneList, isWorking) {
+    stepperCard.style.display = "block";
+    document.querySelectorAll("#pipeline-stages [data-stage]").forEach((pill) => {
+      const name = pill.getAttribute("data-stage");
+      if (activeOrDoneList.includes(name)) {
+        pill.className = "inv-pill inv-pill-published";
+      } else {
+        pill.className = "inv-pill";
+      }
+    });
+    stageNote.textContent = isWorking ? "Processing file, running OCR & building editable layers..." : "Completed";
+  }
+
+  function renderReview(data) {
+    const row = data.result_row || {};
+    const rep = data.processing_report || {};
+    const val = rep.validation || { passed: true, errors: [], warnings: [], metrics: {} };
+
+    currentReviewUrl = row.review_url || "";
+    currentModelKind = row.model_kind || "invitation";
+
+    reviewCard.style.display = "block";
+    reviewCard.style.borderColor = val.passed ? "#86efac" : "#fcd34d";
+    reviewCard.style.background = val.passed ? "#f0fdf4" : "#fffbeb";
+    errorCard.style.display = "none";
+
+    const thumbEl = document.getElementById("rev-thumb");
+    if (row.thumbnail_url) {
+      thumbEl.src = row.thumbnail_url;
+      thumbEl.style.display = "block";
+    } else {
+      thumbEl.style.display = "none";
+    }
+
+    document.getElementById("rev-title-heading").textContent = row.title || "Uploaded Template";
+    const statusPill = document.getElementById("rev-status-pill");
+    statusPill.textContent = row.status_label || "Draft";
+    statusPill.className = row.is_active ? "inv-pill inv-pill-published" : "inv-pill inv-pill-draft";
+
+    document.getElementById("rev-meta").innerHTML =
+      `Category: <strong>${row.category_name}</strong> (${rep.category_reason || "Auto"}) &middot; ` +
+      `Mode: <strong>${rep.processing_mode || row.template_type}</strong> &middot; ` +
+      `Size: <strong>${row.dimensions}</strong>`;
+
+    const metrics = val.metrics || {};
+    document.getElementById("rev-metrics").innerHTML =
+      `Total Layers: <strong>${metrics.total_layers ?? "-"}</strong> &middot; ` +
+      `Editable Text Layers: <strong>${rep.detected_text_count ?? metrics.text_layers ?? 0}</strong> &middot; ` +
+      `Extracted Visuals / Images: <strong>${rep.detected_visual_count ?? metrics.image_or_frame_layers ?? 0}</strong>`;
+
+    const valBox = document.getElementById("rev-validation-box");
+    const msgs = [];
+    (val.errors || []).forEach((e) => msgs.push(`<div style="color:#991b1b;">&#9888; ${e}</div>`));
+    (val.warnings || []).forEach((w) => msgs.push(`<div style="color:#92400e;">&#9432; ${w}</div>`));
+    valBox.innerHTML = msgs.join("");
+
+    const links = [];
+    if (row.edit_url) {
+      links.push(`<a class="inv-btn inv-btn-sm" href="${row.edit_url}">Template Detail Page</a>`);
+    }
+    if (row.builder_url) {
+      links.push(`<a class="inv-btn inv-btn-sm inv-btn-gold" href="${row.builder_url}" target="_blank">Edit Layers in Builder &rarr;</a>`);
+    }
+    if (row.studio_url) {
+      links.push(`<a class="inv-btn inv-btn-sm inv-btn-primary" href="${row.studio_url}" target="_blank">Open in Customer Studio &rarr;</a>`);
+    }
+    if (row.public_url) {
+      links.push(`<a class="inv-btn inv-btn-sm" href="${row.public_url}" target="_blank">View Category</a>`);
+    }
+    document.getElementById("rev-action-links").innerHTML = links.join("");
+
+    document.getElementById("rev-edit-title").value = row.title || "";
+    const catSel = document.getElementById("rev-edit-category");
+    if (row.category_id && catSel) catSel.value = String(row.category_id);
+
+    const ocrWrap = document.getElementById("rev-ocr-items-wrap");
+    const ocrList = document.getElementById("rev-ocr-items-list");
+    const revItems = rep.review_items || [];
+    ocrList.innerHTML = "";
+    if (revItems.length > 0 && currentReviewUrl) {
+      ocrWrap.style.display = "block";
+      revItems.forEach((item, idx) => {
+        const div = document.createElement("div");
+        div.style.cssText = "display:flex;gap:8px;align-items:center;";
+        div.innerHTML = `
+          <span style="min-width:110px;font-size:11.5px;font-weight:700;color:#78350f;">${item.role || "Text"} (${Math.round((item.confidence || 0.5) * 100)}%)</span>
+          <input type="text" class="rev-ocr-input" data-layer-name="${(item.role || "").replace(/"/g, "&quot;")}" data-orig-text="${(item.text || "").replace(/"/g, "&quot;")}" value="${(item.text || "").replace(/"/g, "&quot;")}"
+                 style="flex:1;padding:6px 8px;border:1px solid #d97706;border-radius:6px;font-size:12.5px;">
+        `;
+        ocrList.appendChild(div);
+      });
+    } else {
+      ocrWrap.style.display = "none";
+    }
+
+    document.getElementById("rev-quick-edit").style.display = currentReviewUrl ? "block" : "none";
+    document.getElementById("rev-save-msg").textContent = "";
+  }
+
+  form.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    errorCard.style.display = "none";
+    reviewCard.style.display = "none";
+    const srvCard = document.getElementById("server-upload-result");
+    if (srvCard) srvCard.style.display = "none";
+
+    submitBtn.disabled = true;
+    submitBtn.textContent = "Processing Automatically...";
+    highlightStages(["Uploading", "Analyzing", "Detecting Text"], true);
+
+    const fd = new FormData(form);
+    fd.append("ajax", "1");
+
+    try {
+      const resp = await fetch(window.location.href, {
+        method: "POST",
+        headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRFToken": csrfToken },
+        body: fd,
+      });
+      const data = await resp.json();
+      if (!resp.ok || !data.ok) {
+        highlightStages(["Uploading"], false);
+        stageNote.textContent = "Failed";
+        errorCard.style.display = "block";
+        errorCard.textContent = data.error || "Upload failed.";
+      } else {
+        const stages = (data.processing_report && data.processing_report.stages) || ["Uploading", "Analyzing", "Preparing Layers", "Ready for Review"];
+        highlightStages(stages, false);
+        renderReview(data);
+        form.reset();
+        fileChip.style.display = "none";
+        userTypedTitle = false;
+        userOverrodeCategory = false;
+      }
+    } catch (err) {
+      errorCard.style.display = "block";
+      errorCard.textContent = `Network or server error: ${err}`;
+    } finally {
+      submitBtn.disabled = false;
+      submitBtn.textContent = "Upload & Process Automatically";
+    }
+  });
+
+  async function saveReview(publishFlag) {
+    if (!currentReviewUrl) return;
+    const msgEl = document.getElementById("rev-save-msg");
+    msgEl.textContent = "Saving...";
+    const textUpdates = [];
+    document.querySelectorAll(".rev-ocr-input").forEach((inp) => {
+      textUpdates.push({
+        layer_name: inp.getAttribute("data-layer-name"),
+        original_text: inp.getAttribute("data-orig-text"),
+        text: inp.value,
+      });
+    });
+
+    const payload = {
+      model_kind: currentModelKind,
+      title: document.getElementById("rev-edit-title").value.trim(),
+      category_id: document.getElementById("rev-edit-category").value,
+      is_active: publishFlag,
+      text_updates: textUpdates,
+    };
+
+    try {
+      const resp = await fetch(currentReviewUrl, {
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json",
+          "X-CSRFToken": csrfToken,
+        },
+        body: JSON.stringify(payload),
+      });
+      const data = await resp.json();
+      if (resp.ok && data.ok) {
+        const row = data.result_row || {};
+        document.getElementById("rev-title-heading").textContent = row.title || payload.title;
+        const pill = document.getElementById("rev-status-pill");
+        pill.textContent = row.status_label || (publishFlag ? "Published" : "Draft");
+        pill.className = row.is_active ? "inv-pill inv-pill-published" : "inv-pill inv-pill-draft";
+        if (row.is_active) highlightStages(["Uploading", "Analyzing", "Detecting Text", "Detecting Images", "Preparing Layers", "Reconstructing Background", "Ready for Review", "Published"], false);
+        msgEl.textContent = row.is_active ? "Saved & Published!" : "Saved as Draft.";
+      } else {
+        msgEl.textContent = data.error || "Could not save review.";
+      }
+    } catch (err) {
+      msgEl.textContent = `Save error: ${err}`;
+    }
+  }
+
+  document.getElementById("rev-save-publish-btn")?.addEventListener("click", () => saveReview(true));
+  document.getElementById("rev-save-draft-btn")?.addEventListener("click", () => saveReview(false));
+})();
+</script>
+{% endblock %}

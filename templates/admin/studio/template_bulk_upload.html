@@ -1,0 +1,242 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Dashboard</a> &rsaquo;
+  <a href="{% url 'admin:admin_templates_hub' %}">Templates</a> &rsaquo;
+  Bulk Upload
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="inv-page" style="max-width:1040px;">
+  <div class="inv-header-bar">
+    <div>
+      <h1>Bulk Template Upload</h1>
+      <p class="inv-sub">Select multiple Video, Image, or Animated templates together. Each template's category is detected individually, and one error never cancels valid uploads.</p>
+    </div>
+    <div class="inv-btn-row">
+      <a class="inv-btn" href="{% url 'admin:admin_template_upload' %}">Single Upload</a>
+      <a class="inv-btn" href="{% url 'admin:admin_templates_hub' %}">All Templates</a>
+    </div>
+  </div>
+
+  <form method="post" enctype="multipart/form-data" class="inv-card" id="bulk-upload-form">
+    {% csrf_token %}
+    <div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px;margin-bottom:16px;">
+      <div>
+        <label for="bulk-type" style="display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;">Template Type</label>
+        <select id="bulk-type" name="template_type" style="width:100%;padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;">
+          <option value="auto" selected>Auto-Detect per File (Recommended)</option>
+          <option value="video">Video</option>
+          <option value="image">Image</option>
+          <option value="animated">Animated</option>
+        </select>
+      </div>
+      <div>
+        <label for="bulk-category" style="display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;">Category Mode</label>
+        <select id="bulk-category" name="category" style="width:100%;padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;">
+          <option value="auto" selected>Auto-Detect Individually (Recommended)</option>
+          {% for c in categories %}
+            <option value="{{ c.id }}">Force All: {{ c.name }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      <div>
+        <label for="bulk-status" style="display:block;font-weight:700;font-size:12.5px;margin-bottom:5px;">Publish Status</label>
+        <select id="bulk-status" name="status" style="width:100%;padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;">
+          <option value="published" selected>Published</option>
+          <option value="draft">Draft</option>
+        </select>
+      </div>
+    </div>
+
+    <div id="bulk-dropzone" style="padding:28px;border:2px dashed #c89d54;border-radius:12px;background:#faf7f0;text-align:center;">
+      <p style="margin:0 0 10px;font-weight:700;font-size:15px;">Select multiple template files (e.g. wedding_royal.mp4, birthday_gold.mp4, engagement_luxury.mp4)</p>
+      <input id="bulk-files-input" name="files" type="file" multiple accept="video/*,image/*,.zip,.json,.mp4,.mov,.webm,.png,.jpg,.jpeg,.webp,.svg">
+      <p style="margin:8px 0 0;font-size:12px;color:#6b6056;">Supports MP4, MOV, WebM, PNG, JPG, WebP, SVG, JSON, and ZIP bundles.</p>
+    </div>
+
+    <div id="bulk-queue-wrap" style="display:none;margin-top:18px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <strong id="bulk-progress-label" style="font-size:13.5px;">Ready to upload</strong>
+        <label style="font-size:12px;color:#6b6056;display:flex;align-items:center;gap:5px;">
+          <input type="checkbox" id="bulk-allow-dup" name="allow_duplicate" value="1"> Allow duplicates
+        </label>
+      </div>
+      <div style="height:10px;background:#ebe4d8;border-radius:999px;overflow:hidden;margin-bottom:14px;">
+        <div id="bulk-progress-bar" style="height:100%;width:0%;background:linear-gradient(90deg,#c89d54,#15803d);transition:width .2s;"></div>
+      </div>
+
+      <div style="overflow-x:auto;">
+        <table class="inv-table">
+          <thead>
+            <tr>
+              <th>Filename</th>
+              <th>Template Name</th>
+              <th>Category (Editable)</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody id="bulk-queue-body"></tbody>
+        </table>
+      </div>
+
+      <div style="margin-top:14px;display:flex;justify-content:flex-end;gap:10px;">
+        <button type="button" id="bulk-start-btn" class="inv-btn inv-btn-gold" style="padding:10px 20px;font-size:14px;">Start Bulk Upload</button>
+      </div>
+    </div>
+  </form>
+
+  {% if batch_results %}
+  <div class="inv-card">
+    <div class="inv-card-head">
+      <h2>Upload Summary</h2>
+    </div>
+    <table class="inv-table">
+      <thead>
+        <tr>
+          <th>File</th>
+          <th>Template</th>
+          <th>Detected Category</th>
+          <th>Result</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for item in batch_results %}
+        <tr>
+          <td>{{ item.filename }}</td>
+          <td>{{ item.title }}</td>
+          <td>{{ item.category|default:"—" }}</td>
+          <td>
+            {% if item.ok %}
+              <span class="inv-pill inv-pill-published">Saved ({{ item.template_type }} &middot; {{ item.status }}{% if item.detected_text_count %} &middot; {{ item.detected_text_count }} text{% endif %})</span>
+              {% if item.builder_url %}<a class="inv-btn inv-btn-sm inv-btn-gold" href="{{ item.builder_url }}" style="margin-left:6px;">Layers</a>{% endif %}
+              <a class="inv-btn inv-btn-sm" href="{{ item.edit_url }}" style="margin-left:6px;">Edit</a>
+            {% else %}
+              <span class="inv-pill inv-pill-draft">Failed: {{ item.error }}</span>
+            {% endif %}
+          </td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+  </div>
+  {% endif %}
+</div>
+
+<script>
+(function () {
+  const input = document.getElementById("bulk-files-input");
+  const queueWrap = document.getElementById("bulk-queue-wrap");
+  const queueBody = document.getElementById("bulk-queue-body");
+  const startBtn = document.getElementById("bulk-start-btn");
+  const bar = document.getElementById("bulk-progress-bar");
+  const label = document.getElementById("bulk-progress-label");
+  const csrfToken = document.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
+
+  const categoryOptionsHtml = `
+    <option value="auto">Auto-Detect</option>
+    {% for c in categories %}<option value="{{ c.id }}">{{ c.name }}</option>{% endfor %}
+  `;
+
+  let queuedItems = [];
+
+  input?.addEventListener("change", async () => {
+    const files = Array.from(input.files || []);
+    queuedItems = [];
+    queueBody.innerHTML = "";
+    if (!files.length) {
+      queueWrap.style.display = "none";
+      return;
+    }
+    queueWrap.style.display = "block";
+    bar.style.width = "0%";
+    label.textContent = `${files.length} file(s) queued`;
+
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td style="font-size:12px;"><strong>${f.name}</strong></td>
+        <td><input type="text" class="bq-title" value="" placeholder="Detecting..." style="width:100%;padding:6px 8px;border:1px solid #d7cfc2;border-radius:6px;"></td>
+        <td>
+          <select class="bq-cat" style="padding:6px 8px;border:1px solid #d7cfc2;border-radius:6px;">${categoryOptionsHtml}</select>
+          <div class="bq-hint" style="font-size:11px;color:#6b6056;margin-top:2px;"></div>
+        </td>
+        <td class="bq-status"><span class="inv-pill inv-pill-cat">Queued</span></td>
+      `;
+      queueBody.appendChild(tr);
+
+      const item = { file: f, row: tr, titleInput: tr.querySelector(".bq-title"), catSelect: tr.querySelector(".bq-cat"), hintEl: tr.querySelector(".bq-hint"), statusEl: tr.querySelector(".bq-status") };
+      queuedItems.push(item);
+
+      // Live auto-detection preview per file
+      try {
+        const resp = await fetch(`{% url 'admin:admin_detect_category_api' %}?filename=${encodeURIComponent(f.name)}`);
+        if (resp.ok) {
+          const det = await resp.json();
+          item.titleInput.value = det.suggested_title || f.name;
+          item.hintEl.textContent = `Auto: ${det.category_name}`;
+        }
+      } catch (_e) {
+        item.titleInput.value = f.name;
+      }
+    }
+  });
+
+  startBtn?.addEventListener("click", async () => {
+    if (!queuedItems.length) return;
+    startBtn.disabled = true;
+    const globalCat = document.getElementById("bulk-category")?.value || "auto";
+    const globalType = document.getElementById("bulk-type")?.value || "auto";
+    const globalStatus = document.getElementById("bulk-status")?.value || "published";
+    const allowDup = document.getElementById("bulk-allow-dup")?.checked ? "1" : "0";
+
+    let okCount = 0;
+    let failCount = 0;
+
+    for (let i = 0; i < queuedItems.length; i++) {
+      const it = queuedItems[i];
+      it.statusEl.innerHTML = `<span class="inv-pill">Uploading...</span>`;
+      const fd = new FormData();
+      fd.append("file", it.file);
+      fd.append("title", it.titleInput.value.trim());
+      fd.append("template_type", globalType);
+      fd.append("status", globalStatus);
+      fd.append("allow_duplicate", allowDup);
+      const chosenCat = it.catSelect.value !== "auto" ? it.catSelect.value : globalCat;
+      fd.append("category", chosenCat);
+
+      try {
+        const resp = await fetch("{% url 'admin:admin_template_bulk_upload_item' %}", {
+          method: "POST",
+          headers: { "X-CSRFToken": csrfToken },
+          body: fd,
+        });
+        const data = await resp.json();
+        if (resp.ok && data.ok) {
+          okCount++;
+          const rep = data.processing_report || {};
+          const textCnt = rep.detected_text_count ? ` &middot; ${rep.detected_text_count} text` : "";
+          const builderBtn = data.builder_url ? ` <a href="${data.builder_url}" style="font-size:11px;margin-left:4px;">Layers</a>` : "";
+          it.statusEl.innerHTML = `<span class="inv-pill inv-pill-published">Saved &rarr; ${data.category} (${data.status}${textCnt})</span>${builderBtn} <a href="${data.edit_url}" style="font-size:11px;margin-left:4px;">Edit</a>`;
+        } else {
+          failCount++;
+          it.statusEl.innerHTML = `<span class="inv-pill inv-pill-draft">Failed: ${data.error || "Upload error"}</span>`;
+        }
+      } catch (err) {
+        failCount++;
+        it.statusEl.innerHTML = `<span class="inv-pill inv-pill-draft">Error: ${err}</span>`;
+      }
+
+      const pct = Math.round(((i + 1) / queuedItems.length) * 100);
+      bar.style.width = `${pct}%`;
+      label.textContent = `Processed ${i + 1} of ${queuedItems.length} (${okCount} succeeded, ${failCount} failed)`;
+    }
+
+    startBtn.disabled = false;
+  });
+})();
+</script>
+{% endblock %}

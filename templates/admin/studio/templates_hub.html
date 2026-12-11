@@ -1,0 +1,240 @@
+{% extends "admin/base_site.html" %}
+
+{% block breadcrumbs %}
+<div class="breadcrumbs">
+  <a href="{% url 'admin:index' %}">Dashboard</a> &rsaquo; Templates
+</div>
+{% endblock %}
+
+{% block content %}
+<div class="inv-page">
+  <div class="inv-header-bar">
+    <div>
+      <h1>Templates ({{ total_count }})</h1>
+      <p class="inv-sub">Central view of all Image, Video, and Animated invitation templates.</p>
+    </div>
+    <div class="inv-btn-row">
+      <a class="inv-btn inv-btn-gold" href="{% url 'admin:admin_template_builder' %}">&#9998; Editable Template Builder</a>
+      <a class="inv-btn inv-btn-primary" href="{% url 'admin:admin_template_upload' %}">+ Upload Template</a>
+      <a class="inv-btn" href="{% url 'admin:admin_template_bulk_upload' %}">&#8682; Bulk Upload</a>
+    </div>
+  </div>
+
+  <!-- Filter Bar -->
+  <div class="inv-card" style="padding:14px 16px;">
+    <form method="get" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;">
+      <input type="search" name="q" value="{{ q }}" placeholder="Search by template name, category..." style="flex:1;min-width:220px;padding:8px 11px;border:1px solid #d7cfc2;border-radius:8px;">
+      <select name="type" style="padding:6px 10px;height:36px;line-height:1.2;border:1px solid #d7cfc2;border-radius:8px;background:#fff;">
+        <option value="all" {% if selected_type == 'all' %}selected{% endif %}>All Types</option>
+        <option value="video" {% if selected_type == 'video' %}selected{% endif %}>Video</option>
+        <option value="animated" {% if selected_type == 'animated' %}selected{% endif %}>Animated</option>
+        <option value="image" {% if selected_type == 'image' %}selected{% endif %}>Image</option>
+      </select>
+      <select name="category" style="padding:6px 10px;height:36px;line-height:1.2;border:1px solid #d7cfc2;border-radius:8px;background:#fff;">
+        <option value="all">All Categories</option>
+        {% for c in categories %}
+          <option value="{{ c.slug }}" {% if selected_category == c.slug %}selected{% endif %}>{{ c.name }}</option>
+        {% endfor %}
+      </select>
+      <select name="status" style="padding:6px 10px;height:36px;line-height:1.2;border:1px solid #d7cfc2;border-radius:8px;background:#fff;">
+        <option value="all" {% if selected_status == 'all' %}selected{% endif %}>All Status</option>
+        <option value="published" {% if selected_status == 'published' %}selected{% endif %}>Published</option>
+        <option value="draft" {% if selected_status == 'draft' %}selected{% endif %}>Draft</option>
+      </select>
+      <button type="submit" class="inv-btn inv-btn-primary">Filter</button>
+      <a href="{% url 'admin:admin_templates_hub' %}" class="inv-btn">Reset</a>
+    </form>
+  </div>
+
+  <div class="inv-card">
+    <form method="post" action="{% url 'admin:admin_template_quick_action' %}" id="bulk-action-form">
+      {% csrf_token %}
+      <input type="hidden" name="next" value="{{ request.get_full_path }}">
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:12px;">
+        <strong style="font-size:12.5px;color:#6b6056;">Bulk Actions:</strong>
+        <button type="submit" name="action" value="publish" class="inv-btn inv-btn-sm">Publish Selected</button>
+        <button type="submit" name="action" value="unpublish" class="inv-btn inv-btn-sm">Move to Draft</button>
+        <select name="target_category" style="padding:5px 8px;border:1px solid #d7cfc2;border-radius:7px;font-size:12px;">
+          <option value="">Move to Category...</option>
+          {% for c in categories %}
+            <option value="{{ c.id }}">{{ c.name }}</option>
+          {% endfor %}
+        </select>
+        <button type="submit" name="action" value="set_category" class="inv-btn inv-btn-sm">Apply Category</button>
+        <button type="submit" name="action" value="delete" class="inv-btn inv-btn-sm inv-btn-danger" onclick="return confirm('Delete all selected templates?');">Delete Selected</button>
+      </div>
+
+      {% if rows %}
+      <div style="overflow-x:auto;">
+        <table class="inv-table" style="table-layout:auto;width:100%;">
+          <thead>
+            <tr>
+              <th style="width:28px;"><input type="checkbox" id="select-all-tpls"></th>
+              <th>Thumb</th>
+              <th style="min-width:170px;">Template Name</th>
+              <th>Category</th>
+              <th>File Type</th>
+              <th>Editable Status</th>
+              <th>Processing Status</th>
+              <th>Published</th>
+              <th>Created</th>
+              <th style="text-align:right;">Actions</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for row in rows %}
+            <tr>
+              <td><input type="checkbox" name="uid" value="{{ row.uid }}" class="tpl-checkbox"></td>
+              <td>
+                {% if row.thumbnail_url %}
+                  <img class="inv-thumb" src="{{ row.thumbnail_url }}" alt="{{ row.title }}" style="width:40px;height:52px;">
+                {% else %}
+                  <div class="inv-thumb-placeholder" style="width:40px;height:52px;">{% if row.type_key == 'image' %}🖼{% else %}🎬{% endif %}</div>
+                {% endif %}
+              </td>
+              <td style="min-width:170px;max-width:240px;white-space:normal;">
+                <a href="{{ row.edit_url }}" style="font-weight:700;color:#1f1915;text-decoration:none;">{{ row.title }}</a><br>
+                <span style="font-size:11px;color:#7c6f62;">{{ row.dimensions }}{% if row.duration %} &middot; {{ row.duration|floatformat:1 }}s{% endif %}</span>
+              </td>
+              <td style="white-space:nowrap;"><span class="inv-pill inv-pill-cat">{{ row.category_name }}</span></td>
+              <td style="white-space:nowrap;"><span class="inv-pill inv-pill-image">{{ row.file_type }}</span></td>
+              <td style="white-space:nowrap;">
+                <span class="inv-pill {% if row.template_mode == 'flattened' %}inv-pill-draft{% else %}inv-pill-published{% endif %}">
+                  {{ row.editable_status }}
+                </span>
+              </td>
+              <td style="font-size:12px;font-weight:600;color:#4a3c30;white-space:nowrap;">{{ row.processing_status }}</td>
+              <td style="white-space:nowrap;">
+                {% if row.is_active %}
+                  <span class="inv-pill inv-pill-published">Published</span>
+                {% else %}
+                  <span class="inv-pill inv-pill-draft">Draft</span>
+                {% endif %}
+              </td>
+              <td style="font-size:12px;color:#6b6056;white-space:nowrap;">{{ row.created_date_short }}</td>
+              <td style="text-align:right;white-space:nowrap;">
+                <div class="inv-btn-row" style="justify-content:flex-end;gap:4px;flex-wrap:nowrap;">
+                  <button type="button"
+                          class="inv-btn inv-btn-sm"
+                          data-preview-btn
+                          data-title="{{ row.title }}"
+                          data-video="{{ row.preview_video_url }}"
+                          data-thumb="{{ row.thumbnail_url }}"
+                          data-studio="{{ row.studio_url }}">Preview</button>
+                  <a class="inv-btn inv-btn-sm" href="{{ row.edit_url }}">Detail</a>
+                  {% if row.builder_url %}
+                    <a class="inv-btn inv-btn-sm inv-btn-gold" href="{{ row.builder_url }}" target="_blank">Edit</a>
+                  {% endif %}
+                  <button type="button"
+                          class="inv-btn inv-btn-sm"
+                          data-single-action="toggle_publish"
+                          data-single-uid="{{ row.uid }}">
+                    {% if row.is_active %}Unpub{% else %}Pub{% endif %}
+                  </button>
+                  <button type="button"
+                          class="inv-btn inv-btn-sm inv-btn-danger"
+                          data-single-action="delete"
+                          data-single-uid="{{ row.uid }}"
+                          data-title="{{ row.title }}">Del</button>
+                </div>
+              </td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if page_obj.paginator.num_pages > 1 %}
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;padding-top:12px;border-top:1px solid #ece5da;font-size:12.5px;">
+        <span style="color:#6b6056;">Showing page <strong>{{ page_obj.number }}</strong> of <strong>{{ page_obj.paginator.num_pages }}</strong> ({{ total_count }} total templates)</span>
+        <div class="inv-btn-row">
+          {% if page_obj.has_previous %}
+            <a class="inv-btn inv-btn-sm" href="?page={{ page_obj.previous_page_number }}&q={{ q|urlencode }}&type={{ selected_type }}&category={{ selected_category }}&status={{ selected_status }}">&larr; Previous</a>
+          {% endif %}
+          {% if page_obj.has_next %}
+            <a class="inv-btn inv-btn-sm" href="?page={{ page_obj.next_page_number }}&q={{ q|urlencode }}&type={{ selected_type }}&category={{ selected_category }}&status={{ selected_status }}">Next &rarr;</a>
+          {% endif %}
+        </div>
+      </div>
+      {% endif %}
+      {% else %}
+        <p class="inv-sub">No templates match the current filters.</p>
+      {% endif %}
+    </form>
+  </div>
+</div>
+
+<!-- Hidden single action form -->
+<form method="post" action="{% url 'admin:admin_template_quick_action' %}" id="single-action-form" style="display:none;">
+  {% csrf_token %}
+  <input type="hidden" name="action" id="sa-action">
+  <input type="hidden" name="single_uid" id="sa-uid">
+  <input type="hidden" name="next" value="{{ request.get_full_path }}">
+</form>
+
+<!-- Preview Modal -->
+<div id="inv-preview-modal" class="inv-modal-backdrop" role="dialog" aria-modal="true">
+  <div class="inv-modal-box">
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+      <strong id="inv-modal-title" style="font-size:16px;">Template Preview</strong>
+      <div style="display:flex;gap:8px;align-items:center;">
+        <a id="inv-modal-studio" href="#" target="_blank" class="inv-btn inv-btn-gold inv-btn-sm">Open in Studio &rarr;</a>
+        <button type="button" id="inv-modal-close" class="inv-btn inv-btn-sm">Close</button>
+      </div>
+    </div>
+    <div class="inv-modal-stage" id="inv-modal-stage"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  document.getElementById("select-all-tpls")?.addEventListener("change", (e) => {
+    document.querySelectorAll(".tpl-checkbox").forEach((cb) => { cb.checked = e.target.checked; });
+  });
+
+  const saForm = document.getElementById("single-action-form");
+  const saAct = document.getElementById("sa-action");
+  const saUid = document.getElementById("sa-uid");
+  document.querySelectorAll("[data-single-action]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const act = btn.dataset.singleAction;
+      if (act === "delete" && !confirm(`Delete "${btn.dataset.title}"?`)) return;
+      saAct.value = act;
+      saUid.value = btn.dataset.singleUid;
+      saForm.submit();
+    });
+  });
+
+  const modal = document.getElementById("inv-preview-modal");
+  const stage = document.getElementById("inv-modal-stage");
+  const mTitle = document.getElementById("inv-modal-title");
+  const mStudio = document.getElementById("inv-modal-studio");
+  document.getElementById("inv-modal-close")?.addEventListener("click", () => {
+    modal.classList.remove("is-open");
+    stage.innerHTML = "";
+  });
+  modal?.addEventListener("click", (e) => {
+    if (e.target === modal) {
+      modal.classList.remove("is-open");
+      stage.innerHTML = "";
+    }
+  });
+  document.querySelectorAll("[data-preview-btn]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const title = btn.dataset.title || "Preview";
+      const video = btn.dataset.video || "";
+      const thumb = btn.dataset.thumb || "";
+      mTitle.textContent = title;
+      mStudio.href = btn.dataset.studio || "#";
+      if (video) {
+        stage.innerHTML = `<video src="${video}" ${thumb ? `poster="${thumb}"` : ""} controls autoplay loop playsinline></video>`;
+      } else if (thumb) {
+        stage.innerHTML = `<img src="${thumb}" alt="${title}">`;
+      } else {
+        stage.innerHTML = `<p style="color:#ccc;padding:24px;">No visual preview available.</p>`;
+      }
+      modal.classList.add("is-open");
+    });
+  });
+})();
+</script>
+{% endblock %}

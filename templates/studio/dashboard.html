@@ -1,0 +1,133 @@
+{% extends "base.html" %}
+{% block title %}My Designs — Inviteora{% endblock %}
+{% block content %}
+<section class="dashboard">
+  <div class="section-head">
+    <div>
+      <p class="eyebrow">YOUR CREATIVE STUDIO</p>
+      <h1 style="font-size:44px;margin:6px 0">My designs &amp; favorites.</h1>
+      <p class="muted">Re-open any saved studio project, download HD files, or share with guests.</p>
+    </div>
+    <div style="display:flex;gap:10px;flex-wrap:wrap">
+      <a class="button button-dark" href="{% url 'create_design' %}">+ Create Blank Design</a>
+      <a class="button button-dark" href="{% url 'video_studio' %}">+ Create Video Invite</a>
+      <a class="button button-light" href="{% url 'video_template_gallery' %}">Video Templates</a>
+      <a class="button button-light" href="{% url 'template_list' %}">Browse Templates</a>
+    </div>
+  </div>
+
+  <!-- VIDEO INVITATION PROJECTS -->
+  <h2 style="margin:12px 0 18px">Video Invitation Projects</h2>
+  <div class="saved-list" style="margin-bottom:38px">
+    {% for vp in video_projects %}
+      <article class="saved-item">
+        <a class="saved-thumb" href="{% url 'video_project_edit' vp.pk %}">
+          {% if vp.thumbnail_data_url %}
+            <img src="{{ vp.thumbnail_data_url }}" alt="{{ vp.title }}" style="max-width:195px;max-height:260px;border-radius:8px;box-shadow:0 12px 26px rgba(0,0,0,0.16)">
+          {% elif vp.thumbnail %}
+            <img src="{{ vp.thumbnail.url }}" alt="{{ vp.title }}" style="max-width:195px;max-height:260px;border-radius:8px;box-shadow:0 12px 26px rgba(0,0,0,0.16)">
+          {% else %}
+            <div class="mini-card-frame" style="background:#1b1714;color:#f3d28f;display:grid;place-items:center;padding:16px;text-align:center">
+              <strong>{{ vp.title }}</strong>
+            </div>
+          {% endif %}
+        </a>
+        <div class="saved-meta">
+          <span class="tag">Video &middot; {{ vp.aspect_ratio }} &middot; {{ vp.duration|floatformat:1 }}s</span>
+          <h3>{{ vp.title }}</h3>
+          <p class="muted small">{{ vp.scenes.count }} scene{{ vp.scenes.count|pluralize }} &middot; Updated {{ vp.updated_at|date:"d M Y" }}</p>
+          <div class="saved-actions">
+            <a class="button button-dark btn-sm" href="{% url 'video_project_edit' vp.pk %}">Open Video Editor</a>
+            <a class="button button-light btn-sm" href="{% url 'video_project_share' vp.share_token %}" target="_blank" rel="noopener">Play &amp; Share</a>
+          </div>
+        </div>
+      </article>
+    {% empty %}
+      <div class="empty full-span">
+        <h3>No video invitations saved yet.</h3>
+        <p class="muted">Pick an animated wedding, Haldi, Mehndi, or celebration video template and customize it.</p>
+        <a class="button button-dark" href="{% url 'video_template_gallery' %}">Explore Video Templates</a>
+      </div>
+    {% endfor %}
+  </div>
+
+  <!-- CANVA STUDIO DESIGNS -->
+  <h2 style="margin:12px 0 18px">Studio Designs</h2>
+  <div class="saved-list">
+    {% for d in designs %}
+      <article class="saved-item" data-design-card="{{ d.id }}">
+        <a class="saved-thumb" href="{% url 'studio_edit_design' d.pk %}">
+          {% if d.thumbnail_data_url %}
+            <img src="{{ d.thumbnail_data_url }}" alt="{{ d.title }}" style="max-width:195px;max-height:260px;border-radius:8px;box-shadow:0 12px 26px rgba(0,0,0,0.16)">
+          {% else %}
+            <div class="mini-card-frame" style="background:#fbf6ee;display:grid;place-items:center;padding:16px;text-align:center">
+              <strong>{{ d.title }}</strong>
+            </div>
+          {% endif %}
+        </a>
+        <div class="saved-meta">
+          <span class="tag">{{ d.size_preset }} &middot; {{ d.width }}&times;{{ d.height }}</span>
+          <h3>{{ d.title }}</h3>
+          <p class="muted small">{{ d.pages.count }} page{{ d.pages.count|pluralize }} &middot; Updated {{ d.updated_at|date:"d M Y" }}</p>
+          <div class="saved-actions">
+            <a class="button button-dark btn-sm" href="{% url 'studio_edit_design' d.pk %}">Open in Studio</a>
+            <button type="button" class="button button-light btn-sm" data-duplicate-design="{{ d.pk }}">Duplicate</button>
+            <a class="button button-light btn-sm" href="{% url 'design_share' d.share_token %}" target="_blank" rel="noopener">Share View</a>
+            <button type="button" class="btn-delete" data-delete-design="{{ d.pk }}">Delete</button>
+          </div>
+        </div>
+      </article>
+    {% empty %}
+      <div class="empty full-span">
+        <h3>No studio designs saved yet.</h3>
+        <p class="muted">Create a design from scratch or customize any template in our Canva-style editor.</p>
+        <a class="button button-dark" href="{% url 'studio_blank' %}">+ Open Studio Canvas</a>
+      </div>
+    {% endfor %}
+  </div>
+
+  {% if favorites %}
+    <h2 style="margin:48px 0 18px">Favorite Templates</h2>
+    <div class="template-grid">
+      {% for t in favorites %}
+        {% include "studio/includes/template_card.html" %}
+      {% endfor %}
+    </div>
+  {% endif %}
+
+  {% if invitations %}
+    <h2 style="margin:48px 0 18px">Saved Invitations</h2>
+    <div class="saved-list">
+      {% for item in invitations %}
+        <article class="saved-item">
+          <a class="saved-thumb" href="{% url 'edit_saved' item.pk %}">
+            <div class="mini-card-frame">
+              <div class="mini-card-art" data-card-art="{{ item.design_json }}"></div>
+              <div class="mini-card-overlay" style="color:{{ item.text_color }}">
+                <span class="mini-blessing" style="color:{{ item.accent_color }}">{{ item.top_blessing|default:"INVITATION" }}</span>
+                <strong class="mini-hosts" style="font-family:'{{ item.heading_font }}',serif">{{ item.host_names|default:item.title }}</strong>
+                <small class="mini-date" style="color:{{ item.accent_color }}">{{ item.event_date }}</small>
+              </div>
+            </div>
+          </a>
+          <div class="saved-meta">
+            <span class="tag">{{ item.template.category.name|default:"Custom Card" }}</span>
+            <h3>{{ item.title }}</h3>
+            <p class="muted small">{{ item.host_names|default:"Untitled Hosts" }}{% if item.event_date %} &middot; {{ item.event_date }}{% endif %}</p>
+            <div class="saved-actions">
+              <a class="button button-dark btn-sm" href="{% url 'edit_saved' item.pk %}">Edit</a>
+              {% if item.share_token %}
+                <a class="button button-light btn-sm" href="{% url 'public_card' item.share_token %}" target="_blank" rel="noopener">Share View</a>
+              {% endif %}
+              <form method="post" action="{% url 'delete_invitation' item.pk %}" class="inline">
+                {% csrf_token %}
+                <button class="btn-delete" type="submit" onclick="return confirm('Delete this invitation?')">Delete</button>
+              </form>
+            </div>
+          </div>
+        </article>
+      {% endfor %}
+    </div>
+  {% endif %}
+</section>
+{% endblock %}
