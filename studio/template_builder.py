@@ -6,6 +6,7 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 
 from .ocr_service import (
+    create_clean_background_image,
     detect_image_text_regions,
     detect_visual_regions,
     extract_transparent_visual_element,
@@ -317,6 +318,12 @@ def _make_textbox(text, layer_name, left, top, width, font_family, font_size, fi
         "styles": {},
         "layerName": layer_name,
     }
+    if extra.get("obj_id"):
+        obj["id"] = extra["obj_id"]
+    if extra.get("ocrRegionId"):
+        obj["ocrRegionId"] = extra["ocrRegionId"]
+    if extra.get("coverPatchId"):
+        obj["coverPatchId"] = extra["coverPatchId"]
     if extra.get("layerRole"):
         obj["layerRole"] = extra["layerRole"]
     if extra.get("ocrConfidence") is not None:
@@ -472,6 +479,81 @@ def build_flattened_design_json_for_template(tpl, run_ocr=True):
     }, defaults
 
 
+def deduplicate_canvas_objects(objects):
+    """
+    Idempotently remove duplicate objects (by stable ID, ocrRegionId + role, or overlapping identical text/patch)
+    while preserving visual layer ordering.
+    """
+    seen_ids = set()
+    seen_ocr_keys = set()
+    seen_text_sigs = set()
+    seen_patch_sigs = set()
+    cleaned = []
+
+    for obj in (objects or []):
+        if not isinstance(obj, dict):
+            continue
+        oid = obj.get("id")
+        if oid:
+            if oid in seen_ids:
+                continue
+            seen_ids.add(oid)
+
+        otype = str(obj.get("type") or "").lower()
+        is_text = otype in {"textbox", "i-text", "text"}
+        is_patch = bool(obj.get("isTextCoverPatch"))
+        ocr_rid = obj.get("ocrRegionId")
+        if ocr_rid and (is_text or is_patch):
+            okey = (ocr_rid, "patch" if is_patch else "text")
+            if okey in seen_ocr_keys:
+                continue
+            seen_ocr_keys.add(okey)
+
+        if is_text:
+            txt_norm = re.sub(r"\s+", " ", str(obj.get("text") or "").strip().lower())
+            tsig = (
+                txt_norm,
+                round(float(obj.get("left", 0) or 0) / 6.0),
+                round(float(obj.get("top", 0) or 0) / 6.0),
+            )
+            if txt_norm and tsig in seen_text_sigs:
+                continue
+            if txt_norm:
+                seen_text_sigs.add(tsig)
+        elif is_patch:
+            psig = (
+                round(float(obj.get("left", 0) or 0) / 4.0),
+                round(float(obj.get("top", 0) or 0) / 4.0),
+                round(float(obj.get("width", 0) or 0) * float(obj.get("scaleX", 1) or 1) / 4.0),
+                round(float(obj.get("height", 0) or 0) * float(obj.get("scaleY", 1) or 1) / 4.0),
+            )
+            if psig in seen_patch_sigs:
+                continue
+            seen_patch_sigs.add(psig)
+
+        cleaned.append(obj)
+
+    return cleaned
+
+
+def _find_matching_existing_text(existing_objs, reg_id, cx_box, cy_box):
+    """Locate an existing editable text layer matching ocrRegionId or spatial center for idempotent reprocessing."""
+    text_objs = [
+        o for o in (existing_objs or [])
+        if isinstance(o, dict) and str(o.get("type") or "").lower() in {"textbox", "i-text", "text"}
+    ]
+    if reg_id:
+        for o in text_objs:
+            if o.get("ocrRegionId") == reg_id or o.get("id") == f"text_{reg_id}":
+                return o
+    for o in text_objs:
+        ox = float(o.get("left", 0) or 0)
+        oy = float(o.get("top", 0) or 0)
+        if abs(ox - cx_box) <= 14.0 and abs(oy - cy_box) <= 12.0:
+            return o
+    return None
+
+
 def build_auto_converted_design_json(
     tpl,
     raw_bytes,
@@ -481,12 +563,13 @@ def build_auto_converted_design_json(
     ocr_res,
     visual_res,
     save_asset_cb,
+    existing_canvas_json=None,
 ):
     """
     Universal automatic composition builder for flattened raster uploads that contain OCR-detected text
-    and/or visual regions. Preserves original image intact underneath non-destructive reconstructed patches,
-    adds independent editable text layers, extracts visual elements where feasible, and avoids any
-    duplicate generic placeholder text.
+    and/or visual regions. Visually removes detected text from a non-destructive background copy, adds
+    matching background cover patches with stable IDs, places independent editable text layers once,
+    and remains idempotent across reprocessing.
     """
     canvas_w, canvas_h = _resolve_canvas_dims(tpl, nat_w or 500, nat_h or 700)
     img_w = nat_w or canvas_w
@@ -507,11 +590,30 @@ def build_auto_converted_design_json(
     sx_to_img = img_w / max(1.0, ocr_cw)
     sy_to_img = img_h / max(1.0, ocr_ch)
 
+    existing_objs = (existing_canvas_json or {}).get("objects") if isinstance(existing_canvas_json, dict) else []
+
+    # Create a non-destructive cleaned background copy with detected text visually inpainted out,
+    # keeping the original uploaded preview_image untouched.
+    bg_src_url = img_url
+    if raw_bytes and ocr_regions:
+        try:
+            clean_bg_bytes = create_clean_background_image(
+                raw_bytes,
+                ocr_regions,
+                canvas_w=ocr_cw,
+                canvas_h=ocr_ch,
+            )
+            if clean_bg_bytes:
+                bg_src_url = save_asset_cb("clean_background.png", clean_bg_bytes)
+        except Exception:
+            bg_src_url = img_url
+
     objects = []
-    if img_url:
+    if bg_src_url:
         objects.append({
             "type": "image",
             "version": "5.3.0",
+            "id": f"bg_art_{tpl.id or tpl.slug}",
             "originX": "center",
             "originY": "center",
             "left": round(canvas_w / 2.0, 1),
@@ -521,21 +623,28 @@ def build_auto_converted_design_json(
             "scaleX": round(contain_scale, 4),
             "scaleY": round(contain_scale, 4),
             "crossOrigin": "anonymous",
-            "src": img_url,
+            "src": bg_src_url,
             "opacity": 1,
-            "selectable": True,
-            "evented": True,
+            "selectable": False,
+            "evented": False,
+            "locked": True,
             "isBackgroundArt": True,
             "isFlattenedOriginal": True,
             "layerName": "Original Invitation Image",
         })
 
-    # 1. Extract only compact isolated visual elements (<=32% span) so full arches/frames stay intact
+    # 1. Extract only genuine isolated photo regions or edge/corner decor outside central text zone
+    #    so missed calligraphy/script headings in the center never become uneditable image cutouts.
     extracted_visuals = []
     vis_cw = float((visual_res or {}).get("canvas_width") or canvas_w or 1.0)
     vis_ch = float((visual_res or {}).get("canvas_height") or canvas_h or 1.0)
     for idx, vreg in enumerate(vis_regions[:4]):
         if vreg.get("width", 0) > vis_cw * 0.32 or vreg.get("height", 0) > vis_ch * 0.32:
+            continue
+        cx_n = (float(vreg.get("x", 0)) + float(vreg.get("width", 0)) / 2.0) / max(1.0, vis_cw)
+        cy_n = (float(vreg.get("y", 0)) + float(vreg.get("height", 0)) / 2.0) / max(1.0, vis_ch)
+        in_center_text_zone = (0.18 <= cx_n <= 0.82) and (0.14 <= cy_n <= 0.86)
+        if vreg.get("kind") != "photo" and in_center_text_zone:
             continue
         try:
             vx_img = float(vreg["x"]) * (img_w / vis_cw)
@@ -552,44 +661,48 @@ def build_auto_converted_design_json(
                 canvas_w=img_w,
                 canvas_h=img_h,
             )
+            vis_id = vreg.get("id") or f"vis_{idx + 1}"
             cp = ext.get("cover_patch")
             if cp and cp.get("png_bytes"):
                 patch_url = save_asset_cb(f"vis_patch_{idx + 1}.png", cp["png_bytes"])
-                pw_c = max(4, round(cp["width"] * contain_scale, 1))
-                ph_c = max(4, round(cp["height"] * contain_scale, 1))
+                pw_nat = int(cp.get("nat_width") or max(4, round(cp["width"])))
+                ph_nat = int(cp.get("nat_height") or max(4, round(cp["height"])))
                 objects.append({
                     "type": "image",
                     "version": "5.3.0",
+                    "id": f"vis_patch_{vis_id}",
                     "originX": "center",
                     "originY": "center",
-                    "left": round(cp["x"] * contain_scale + off_x + pw_c / 2.0, 1),
-                    "top": round(cp["y"] * contain_scale + off_y + ph_c / 2.0, 1),
-                    "width": pw_c,
-                    "height": ph_c,
-                    "scaleX": 1.0,
-                    "scaleY": 1.0,
+                    "left": round((cp["x"] + pw_nat / 2.0) * contain_scale + off_x, 1),
+                    "top": round((cp["y"] + ph_nat / 2.0) * contain_scale + off_y, 1),
+                    "width": pw_nat,
+                    "height": ph_nat,
+                    "scaleX": round(contain_scale, 4),
+                    "scaleY": round(contain_scale, 4),
                     "crossOrigin": "anonymous",
                     "src": patch_url,
                     "opacity": 1,
                     "selectable": False,
                     "evented": False,
+                    "locked": True,
                     "isTextCoverPatch": True,
                     "layerName": f"Cover Patch: {vreg['label']}",
                 })
             el_url = save_asset_cb(f"vis_el_{idx + 1}.png", ext["png_bytes"])
-            ew_c = max(8, round(ext["width"] * contain_scale, 1))
-            eh_c = max(8, round(ext["height"] * contain_scale, 1))
+            ew_nat = max(8, round(ext["width"]))
+            eh_nat = max(8, round(ext["height"]))
             objects.append({
                 "type": "image",
                 "version": "5.3.0",
+                "id": f"vis_el_{vis_id}",
                 "originX": "center",
                 "originY": "center",
-                "left": round(ext["x"] * contain_scale + off_x + ew_c / 2.0, 1),
-                "top": round(ext["y"] * contain_scale + off_y + eh_c / 2.0, 1),
-                "width": ew_c,
-                "height": eh_c,
-                "scaleX": 1.0,
-                "scaleY": 1.0,
+                "left": round((ext["x"] + ew_nat / 2.0) * contain_scale + off_x, 1),
+                "top": round((ext["y"] + eh_nat / 2.0) * contain_scale + off_y, 1),
+                "width": ew_nat,
+                "height": eh_nat,
+                "scaleX": round(contain_scale, 4),
+                "scaleY": round(contain_scale, 4),
                 "crossOrigin": "anonymous",
                 "src": el_url,
                 "opacity": 1,
@@ -603,14 +716,26 @@ def build_auto_converted_design_json(
         except Exception:
             continue
 
-    # 2. Reconstruct background behind OCR text regions & place independent editable Textboxes
+    # 2. Reconstruct background behind OCR text regions & place independent editable Textboxes (1:1, stable IDs)
+    exclude_boxes = [
+        (
+            max(0, int(round(float(r["x"]) * sx_to_img)) - 2),
+            max(0, int(round(float(r["y"]) * sy_to_img)) - 2),
+            min(img_w, int(round((float(r["x"]) + float(r["width"])) * sx_to_img)) + 2),
+            min(img_h, int(round((float(r["y"]) + float(r["height"])) * sy_to_img)) + 2),
+        )
+        for r in ocr_regions
+    ]
+
     converted_texts = []
     review_items = []
     for idx, reg in enumerate(ocr_regions):
+        reg_id = reg.get("id") or f"ocr_{idx + 1}"
         ix = float(reg["x"]) * sx_to_img
         iy = float(reg["y"]) * sy_to_img
         iw = float(reg["width"]) * sx_to_img
         ih = float(reg["height"]) * sy_to_img
+        patch_id = f"patch_{reg_id}"
         try:
             cp = generate_clean_cover_patch(
                 raw_bytes,
@@ -621,28 +746,32 @@ def build_auto_converted_design_json(
                 mode="inpaint",
                 canvas_w=img_w,
                 canvas_h=img_h,
-                pad_px=3,
+                pad_px=None,
                 return_bytes=True,
+                exclude_boxes=exclude_boxes,
             )
             patch_url = save_asset_cb(f"txt_patch_{idx + 1}.png", cp["png_bytes"])
-            cpw_c = max(4, round(cp["width"] * contain_scale, 1))
-            cph_c = max(4, round(cp["height"] * contain_scale, 1))
+            pw_nat = int(cp.get("nat_width") or max(4, round(cp["width"])))
+            ph_nat = int(cp.get("nat_height") or max(4, round(cp["height"])))
             objects.append({
                 "type": "image",
                 "version": "5.3.0",
+                "id": patch_id,
+                "ocrRegionId": reg_id,
                 "originX": "center",
                 "originY": "center",
-                "left": round(cp["x"] * contain_scale + off_x + cpw_c / 2.0, 1),
-                "top": round(cp["y"] * contain_scale + off_y + cph_c / 2.0, 1),
-                "width": cpw_c,
-                "height": cph_c,
-                "scaleX": 1.0,
-                "scaleY": 1.0,
+                "left": round((cp["x"] + pw_nat / 2.0) * contain_scale + off_x, 1),
+                "top": round((cp["y"] + ph_nat / 2.0) * contain_scale + off_y, 1),
+                "width": pw_nat,
+                "height": ph_nat,
+                "scaleX": round(contain_scale, 4),
+                "scaleY": round(contain_scale, 4),
                 "crossOrigin": "anonymous",
                 "src": patch_url,
                 "opacity": 1,
                 "selectable": False,
                 "evented": False,
+                "locked": True,
                 "isTextCoverPatch": True,
                 "layerName": f"Cover Patch: {reg.get('role') or 'Text'}",
             })
@@ -654,20 +783,28 @@ def build_auto_converted_design_json(
         font_fam = _choose_font_for_role(role, cat_slug, font_sz)
         disp_reg_w = iw * contain_scale
         disp_reg_h = ih * contain_scale
-        box_w = max(80.0, disp_reg_w * 1.18)
+        box_w = max(80.0, disp_reg_w * 1.28)
         cx_box = ix * contain_scale + off_x + disp_reg_w / 2.0
         cy_box = iy * contain_scale + off_y + disp_reg_h / 2.0
         needs_rev = bool(reg.get("needs_review"))
 
+        existing_tb = _find_matching_existing_text(existing_objs, reg_id, cx_box, cy_box)
+        tb_text = (existing_tb.get("text") if existing_tb and existing_tb.get("text") else reg["text"])
+        tb_fill = (existing_tb.get("fill") if existing_tb and existing_tb.get("fill") else (reg.get("text_color") or "#3c2a1e"))
+        tb_font = (existing_tb.get("fontFamily") if existing_tb and existing_tb.get("fontFamily") else font_fam)
+
         tb = _make_textbox(
-            reg["text"],
+            tb_text,
             role,
             cx_box,
             cy_box,
             box_w,
-            font_fam,
+            tb_font,
             font_sz,
-            reg.get("text_color") or "#3c2a1e",
+            tb_fill,
+            obj_id=f"text_{reg_id}",
+            ocrRegionId=reg_id,
+            coverPatchId=patch_id,
             fontWeight="700" if any(k in role.lower() for k in ("heading", "couple", "honoree", "date")) else "500",
             textAlign=reg.get("text_align") or "center",
             layerRole=role.lower().replace(" ", "_").replace("/", "_"),
@@ -677,12 +814,15 @@ def build_auto_converted_design_json(
         objects.append(tb)
         converted_texts.append(reg)
         if needs_rev:
-            review_items.append({"id": reg["id"], "text": reg["text"], "role": role, "confidence": reg.get("confidence", 0.5)})
+            review_items.append({"id": reg_id, "text": tb_text, "role": role, "confidence": reg.get("confidence", 0.5)})
+
+    objects = deduplicate_canvas_objects(objects)
 
     defaults = {
         "template_mode": "editable",
         "auto_converted_from_flattened": True,
         "original_flattened_url": img_url,
+        "clean_background_url": bg_src_url,
         "ocr_regions": ocr_regions,
         "visual_regions": extracted_visuals,
         "review_items": review_items,
@@ -1198,9 +1338,15 @@ def validate_template_composition(tpl):
     if tpl.get_template_mode() != "flattened" and len(text_objs) == 0 and tpl.has_editable_design_json():
         warnings.append("No text layers detected in this composition. Add or verify text layers in Builder.")
 
-    # Check for duplicate overlapping identical text layers
+    # Check for duplicate overlapping identical text layers or duplicate OCR region IDs
     seen_texts = set()
+    seen_ocr_ids = set()
     for t in text_objs:
+        ocr_rid = t.get("ocrRegionId")
+        if ocr_rid:
+            if ocr_rid in seen_ocr_ids:
+                warnings.append(f"Duplicate OCR text layer detected for region '{ocr_rid}'.")
+            seen_ocr_ids.add(ocr_rid)
         sig = (str(t.get("text") or "").strip(), round(float(t.get("left", 0) or 0), 0), round(float(t.get("top", 0) or 0), 0))
         if sig in seen_texts and sig[0]:
             warnings.append(f"Duplicate overlapping text layer detected: '{sig[0][:28]}'.")
@@ -1218,3 +1364,96 @@ def validate_template_composition(tpl):
             "canvas_height": ch,
         },
     }
+
+
+def reprocess_template_design_json(tpl, save_asset_cb=None, force_reocr=False):
+    """
+    Idempotently convert or repair an InvitationTemplate's canvas_json without creating duplicate layers
+    or altering the original uploaded preview_image.
+    """
+    from django.core.files.base import ContentFile
+    from django.core.files.storage import default_storage
+
+    if save_asset_cb is None:
+        def save_asset_cb(fname, rb):
+            rel = f"templates/assets/{tpl.slug}/{fname}"
+            if default_storage.exists(rel):
+                default_storage.delete(rel)
+            return default_storage.url(default_storage.save(rel, ContentFile(rb)))
+
+    defs = dict(tpl.default_data) if isinstance(tpl.default_data, dict) else {}
+    existing_cjson = tpl.canvas_json if isinstance(tpl.canvas_json, dict) else {}
+
+    if tpl.preview_image:
+        raw_prev, nat_w, nat_h = _read_image_bytes_and_dims(tpl.preview_image)
+        if raw_prev and nat_w and nat_h:
+            cw_t, ch_t = _resolve_canvas_dims(tpl, nat_w, nat_h)
+            cat_s = tpl.category.slug if tpl.category_id and tpl.category else "other"
+
+            cached_ocr = defs.get("ocr_regions") if (not force_reocr and isinstance(defs.get("ocr_regions"), list) and defs.get("ocr_regions")) else None
+            if cached_ocr:
+                ocr_res = {
+                    "ocr_available": True,
+                    "image_width": nat_w,
+                    "image_height": nat_h,
+                    "canvas_width": cw_t,
+                    "canvas_height": ch_t,
+                    "regions": cached_ocr,
+                }
+            else:
+                ocr_res = detect_image_text_regions(raw_prev, target_width=cw_t, target_height=ch_t, category_slug=cat_s)
+
+            if ocr_res.get("regions"):
+                vis_res = detect_visual_regions(
+                    raw_prev,
+                    ocr_regions=ocr_res["regions"],
+                    canvas_w=cw_t,
+                    canvas_h=ch_t,
+                )
+                conv_json, copy_defs = build_auto_converted_design_json(
+                    tpl,
+                    raw_prev,
+                    tpl.preview_image.url,
+                    nat_w,
+                    nat_h,
+                    ocr_res,
+                    vis_res,
+                    save_asset_cb,
+                    existing_canvas_json=existing_cjson,
+                )
+                tpl.canvas_json = conv_json
+                tpl.canvas_width = conv_json.get("width", cw_t)
+                tpl.canvas_height = conv_json.get("height", ch_t)
+                defs.update(copy_defs)
+                tpl.default_data = defs
+                return "auto_ocr_reconstructed"
+
+            # Zero OCR regions (clean background artwork) -> preserve existing editable JSON if present
+            if tpl.has_editable_design_json() and not force_reocr:
+                cjson_copy = dict(existing_cjson)
+                if isinstance(cjson_copy.get("objects"), list):
+                    cjson_copy["objects"] = deduplicate_canvas_objects(cjson_copy["objects"])
+                tpl.canvas_json = cjson_copy
+                return "deduplicated"
+
+    if tpl.has_editable_design_json() and not force_reocr and not tpl.preview_image:
+        cjson_copy = dict(existing_cjson)
+        if isinstance(cjson_copy.get("objects"), list):
+            cjson_copy["objects"] = deduplicate_canvas_objects(cjson_copy["objects"])
+        tpl.canvas_json = cjson_copy
+        return "deduplicated"
+
+    reconstructed_json, copy_defaults = build_editable_design_json_for_template(tpl)
+    tpl.canvas_json = reconstructed_json
+    tpl.canvas_width = reconstructed_json.get("width", tpl.canvas_width)
+    tpl.canvas_height = reconstructed_json.get("height", tpl.canvas_height)
+    if not defs:
+        tpl.default_data = copy_defaults
+    else:
+        for k, v in copy_defaults.items():
+            if k in {"template_mode", "original_flattened_url", "ocr_regions"}:
+                defs[k] = v
+            else:
+                defs.setdefault(k, v)
+        tpl.default_data = defs
+    return "category_layered"

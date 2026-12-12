@@ -62,6 +62,7 @@ from .template_builder import (
     build_auto_converted_design_json,
     build_editable_design_json_for_template,
     build_flattened_design_json_for_template,
+    reprocess_template_design_json,
     validate_template_composition,
 )
 from .video_views import (
@@ -834,12 +835,7 @@ class InvitationTemplateAdmin(admin.ModelAdmin):
     def reconstruct_editable_design_json(self, request, queryset):
         repaired = 0
         for tpl in queryset:
-            reconstructed_json, copy_defaults = build_editable_design_json_for_template(tpl)
-            tpl.canvas_json = reconstructed_json
-            tpl.canvas_width = reconstructed_json.get("width", tpl.canvas_width)
-            tpl.canvas_height = reconstructed_json.get("height", tpl.canvas_height)
-            if not tpl.default_data:
-                tpl.default_data = copy_defaults
+            reprocess_template_design_json(tpl, force_reocr=False)
             tpl.save()
             DesignTemplate.objects.update_or_create(
                 slug=tpl.slug,

@@ -5,6 +5,7 @@
   "use strict";
 
   const CUSTOM_KEYS = [
+    "id", "ocrRegionId", "coverPatchId",
     "layerName", "layerRole", "locked", "isFrame", "frameShape", "isVector",
     "isBackgroundArt", "isFlattenedOriginal", "isTextCoverPatch", "isBackgroundTexture",
     "isBorderFrame", "isDecorativeElement", "isProceduralFrame", "frameStyleConfig",
@@ -2253,9 +2254,6 @@
     showLoading("Preparing fonts & invitation artwork...");
     const flatBanner = document.getElementById("cs-flattened-banner");
     if (flatBanner) flatBanner.hidden = !Boolean(cfg.is_flattened);
-    if (Array.isArray(cfg.ocr_regions) && cfg.ocr_regions.length && typeof window.__inviteoraLoadOcrRegions === "function") {
-      window.__inviteoraLoadOcrRegions(cfg.ocr_regions);
-    }
 
     try {
       const hasJson = hasValidDesignJson(cfg);
@@ -2341,6 +2339,9 @@
           pushHistory(true);
         }
         captureOriginalDesignSnapshot(true);
+        if (Array.isArray(cfg.ocr_regions) && cfg.ocr_regions.length && typeof window.__inviteoraLoadOcrRegions === "function") {
+          window.__inviteoraLoadOcrRegions(cfg.ocr_regions);
+        }
         setStatus("Ready");
         return;
       }
@@ -4215,6 +4216,37 @@
     pages[activePageIdx].background_color = typeof bgVal === "string" ? bgVal : "#fbf6ee";
   }
 
+  function deduplicateJsonObjects(objs) {
+    if (!Array.isArray(objs)) return [];
+    const seenIds = new Set();
+    const seenOcrKeys = new Set();
+    const seenTextSigs = new Set();
+    const out = [];
+    for (const o of objs) {
+      if (!o || typeof o !== "object") continue;
+      if (o.id) {
+        if (seenIds.has(o.id)) continue;
+        seenIds.add(o.id);
+      }
+      const t = String(o.type || "").toLowerCase();
+      const isText = t === "text" || t === "i-text" || t === "textbox";
+      const isPatch = Boolean(o.isTextCoverPatch);
+      if (o.ocrRegionId && (isText || isPatch)) {
+        const key = `${o.ocrRegionId}|${isPatch ? "patch" : "text"}`;
+        if (seenOcrKeys.has(key)) continue;
+        seenOcrKeys.add(key);
+      }
+      if (isText) {
+        const normTxt = String(o.text || "").trim().replace(/\s+/g, " ").toLowerCase();
+        const sig = `${normTxt}|${Math.round(Number(o.left || 0) / 6)}|${Math.round(Number(o.top || 0) / 6)}`;
+        if (normTxt && seenTextSigs.has(sig)) continue;
+        if (normTxt) seenTextSigs.add(sig);
+      }
+      out.push(o);
+    }
+    return out;
+  }
+
   function normalizeCanvasJsonForFabric(raw) {
     if (!raw || typeof raw !== "object" || !Array.isArray(raw.objects)) {
       throw new Error("Design JSON must contain a Fabric.js objects array.");
@@ -4234,7 +4266,10 @@
       }
       if (Array.isArray(o.objects)) o.objects.forEach(fixObj);
     };
-    if (Array.isArray(clone.objects)) clone.objects.forEach(fixObj);
+    if (Array.isArray(clone.objects)) {
+      clone.objects = deduplicateJsonObjects(clone.objects);
+      clone.objects.forEach(fixObj);
+    }
     return clone;
   }
 
@@ -4656,6 +4691,14 @@
   }
 
   function getFlattenedImagePayload() {
+    if (BOOT.template_config?.original_flattened_url || BOOT.template_config?.preview_image_url) {
+      return {
+        image_url: BOOT.template_config.original_flattened_url || BOOT.template_config.preview_image_url,
+        template_id: BOOT.template_id || null,
+        canvas_width: docWidth,
+        canvas_height: docHeight,
+      };
+    }
     const srcObj = findFlattenedSourceLayer();
     if (srcObj) {
       const s = srcObj.src || (srcObj.getSrc ? srcObj.getSrc() : "");
@@ -4666,15 +4709,44 @@
         return { image_url: s, template_id: BOOT.template_id || null, canvas_width: docWidth, canvas_height: docHeight };
       }
     }
-    if (BOOT.template_config?.original_flattened_url || BOOT.template_config?.preview_image_url) {
-      return {
-        image_url: BOOT.template_config.original_flattened_url || BOOT.template_config.preview_image_url,
-        template_id: BOOT.template_id || null,
-        canvas_width: docWidth,
-        canvas_height: docHeight,
-      };
-    }
     return null;
+  }
+
+  function findExistingLayerForRegion(reg) {
+    const objs = canvas.getObjects();
+    const rx = Number(reg.x || 0);
+    const ry = Number(reg.y || 0);
+    const rw = Math.max(8, Number(reg.width || 20));
+    const rh = Math.max(8, Number(reg.height || 12));
+    const rCx = rx + rw / 2;
+    const rCy = ry + rh / 2;
+    const regTxt = String(reg.text || "").trim().replace(/\s+/g, " ").toLowerCase();
+
+    let hasText = false;
+    let hasPatch = false;
+    for (const o of objs) {
+      if (!o || o.isOcrOverlay) continue;
+      if (reg.id && o.ocrRegionId === reg.id) {
+        if (o.isTextCoverPatch) hasPatch = true;
+        if (isTextObj(o)) hasText = true;
+        continue;
+      }
+      if (reg.id && o.id === `patch_${reg.id}`) hasPatch = true;
+      if (reg.id && o.id === `text_${reg.id}`) hasText = true;
+
+      const c = o.getCenterPoint ? o.getCenterPoint() : { x: Number(o.left || 0), y: Number(o.top || 0) };
+      const closeCenter = Math.abs(c.x - rCx) <= Math.max(16, rw * 0.35) && Math.abs(c.y - rCy) <= Math.max(14, rh * 0.65);
+      if (o.isTextCoverPatch && closeCenter) {
+        hasPatch = true;
+      }
+      if (isTextObj(o)) {
+        const oTxt = String(o.text || "").trim().replace(/\s+/g, " ").toLowerCase();
+        if (closeCenter && (oTxt === regTxt || BOOT.template_config?.auto_converted_from_flattened)) {
+          hasText = true;
+        }
+      }
+    }
+    return { hasText, hasPatch };
   }
 
   function clearOcrOverlayRects() {
@@ -4778,20 +4850,29 @@
   }
 
   window.__inviteoraLoadOcrRegions = function (regions) {
-    ocrRegions = (regions || []).map((r, idx) => ({
-      id: r.id || `ocr_${idx + 1}`,
-      text: r.text || "",
-      x: Number(r.x || 0),
-      y: Number(r.y || 0),
-      width: Math.max(16, Number(r.width || 80)),
-      height: Math.max(12, Number(r.height || 24)),
-      font_size: Number(r.font_size || 18),
-      bg_color: r.bg_color || "#fbf6ee",
-      text_color: r.text_color || "#3c2a1e",
-      role: r.role || "Text Region",
-      checked: true,
-      converted: false,
-    }));
+    ocrRegions = (regions || []).map((r, idx) => {
+      const regObj = {
+        id: r.id || `ocr_${idx + 1}`,
+        text: r.text || "",
+        x: Number(r.x || 0),
+        y: Number(r.y || 0),
+        width: Math.max(16, Number(r.width || 80)),
+        height: Math.max(12, Number(r.height || 24)),
+        font_size: Number(r.font_size || 18),
+        font_family: r.font_family || "",
+        text_align: r.text_align || "center",
+        bg_color: r.bg_color || "#fbf6ee",
+        text_color: r.text_color || "#3c2a1e",
+        role: r.role || "Text Region",
+      };
+      const existing = findExistingLayerForRegion(regObj);
+      const alreadyConverted = Boolean(existing.hasText);
+      return {
+        ...regObj,
+        checked: !alreadyConverted,
+        converted: alreadyConverted,
+      };
+    });
     renderOcrRegionList();
   };
 
@@ -4827,9 +4908,20 @@
   }
 
   async function convertRegionsToEditable(targetRegions) {
-    const list = (targetRegions || []).filter((r) => r && !r.converted);
+    const list = (targetRegions || []).filter((r) => {
+      if (!r || r.converted) return false;
+      const existing = findExistingLayerForRegion(r);
+      if (existing.hasText) {
+        r.converted = true;
+        r.checked = false;
+        return false;
+      }
+      return true;
+    });
     if (!list.length) {
-      showToast("No unchecked/pending regions selected.", true);
+      syncOcrOverlayBoxes();
+      renderOcrRegionList();
+      showToast("All selected regions already have editable layers.");
       return;
     }
     const coverMode = document.getElementById("cs-ocr-cover-mode")?.value || "inpaint";
@@ -4864,58 +4956,77 @@
       }
 
       for (const reg of list) {
-        const patch = patchesById[reg.id];
-        if (patch && patch.data_url) {
-          try {
-            const pImg = await loadImageAsync(patch.data_url, false);
-            pImg.set({
-              left: patch.x + patch.width / 2,
-              top: patch.y + patch.height / 2,
+        const existing = findExistingLayerForRegion(reg);
+        const patchId = `patch_${reg.id}`;
+        if (!existing.hasPatch) {
+          const patch = patchesById[reg.id];
+          if (patch && patch.data_url) {
+            try {
+              const pImg = await loadImageAsync(patch.data_url, false);
+              pImg.set({
+                id: patchId,
+                ocrRegionId: reg.id,
+                left: patch.x + patch.width / 2,
+                top: patch.y + patch.height / 2,
+                originX: "center",
+                originY: "center",
+                scaleX: patch.width / (pImg.width || patch.width),
+                scaleY: patch.height / (pImg.height || patch.height),
+                isTextCoverPatch: true,
+                selectable: false,
+                evented: false,
+                locked: true,
+                layerName: `Cover Patch: ${reg.role || "Text"}`,
+              });
+              canvas.add(pImg);
+              if (baseIdx >= 0) canvas.moveTo(pImg, baseIdx + 1);
+            } catch (_err) {}
+          } else if (coverMode === "solid") {
+            const coverRect = new fabric.Rect({
+              id: patchId,
+              ocrRegionId: reg.id,
+              left: reg.x + reg.width / 2,
+              top: reg.y + reg.height / 2,
+              width: reg.width + 10,
+              height: reg.height + 8,
               originX: "center",
               originY: "center",
-              scaleX: patch.width / (pImg.width || patch.width),
-              scaleY: patch.height / (pImg.height || patch.height),
+              fill: reg.bg_color || "#fbf6ee",
               isTextCoverPatch: true,
-              selectable: true,
-              evented: true,
+              selectable: false,
+              evented: false,
+              locked: true,
               layerName: `Cover Patch: ${reg.role || "Text"}`,
             });
-            canvas.add(pImg);
-            if (baseIdx >= 0) canvas.moveTo(pImg, baseIdx + 1);
-          } catch (_err) {}
-        } else if (coverMode === "solid") {
-          const coverRect = new fabric.Rect({
-            left: reg.x + reg.width / 2,
-            top: reg.y + reg.height / 2,
-            width: reg.width + 6,
-            height: reg.height + 6,
-            originX: "center",
-            originY: "center",
-            fill: reg.bg_color || "#fbf6ee",
-            isTextCoverPatch: true,
-            layerName: `Cover Patch: ${reg.role || "Text"}`,
-          });
-          canvas.add(coverRect);
-          if (baseIdx >= 0) canvas.moveTo(coverRect, baseIdx + 1);
+            canvas.add(coverRect);
+            if (baseIdx >= 0) canvas.moveTo(coverRect, baseIdx + 1);
+          }
         }
 
-        const tb = new fabric.Textbox(reg.text || "Editable Text", {
-          left: reg.x + reg.width / 2,
-          top: reg.y + reg.height / 2,
-          width: Math.max(60, reg.width + 18),
-          originX: "center",
-          originY: "center",
-          textAlign: "center",
-          fontFamily: reg.role === "Invitation Heading" ? "Playfair Display" : "DM Sans",
-          fontSize: Math.max(10, Math.round(reg.font_size || reg.height * 0.85)),
-          fontWeight: reg.role === "Wedding Date" || reg.role === "Couple Name" ? "700" : "500",
-          fill: reg.text_color || "#3c2a1e",
-          layerName: reg.role || "Converted Text",
-          layerRole: (reg.role || "").toLowerCase().replace(/\s+/g, "_"),
-        });
-        tb.initDimensions();
-        canvas.add(tb);
+        if (!existing.hasText) {
+          const roleLower = String(reg.role || "").toLowerCase();
+          const tb = new fabric.Textbox(reg.text || "Editable Text", {
+            id: `text_${reg.id}`,
+            ocrRegionId: reg.id,
+            coverPatchId: patchId,
+            left: reg.x + reg.width / 2,
+            top: reg.y + reg.height / 2,
+            width: Math.max(80, reg.width * 1.25),
+            originX: "center",
+            originY: "center",
+            textAlign: reg.text_align || "center",
+            fontFamily: reg.font_family || (roleLower.includes("heading") ? "Playfair Display" : "DM Sans"),
+            fontSize: Math.max(10, Math.round(reg.font_size || reg.height * 0.84)),
+            fontWeight: (roleLower.includes("date") || roleLower.includes("couple") || roleLower.includes("honoree") || roleLower.includes("heading")) ? "700" : "500",
+            fill: reg.text_color || "#3c2a1e",
+            layerName: reg.role || "Converted Text",
+            layerRole: roleLower.replace(/[\s/]+/g, "_"),
+          });
+          tb.initDimensions();
+          canvas.add(tb);
+        }
         reg.converted = true;
+        reg.checked = false;
       }
 
       syncOcrOverlayBoxes();

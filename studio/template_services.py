@@ -40,6 +40,7 @@ from .template_builder import (
     build_auto_converted_design_json,
     build_editable_design_json_for_template,
     build_flattened_design_json_for_template,
+    deduplicate_canvas_objects,
     parse_svg_to_editable_design_json,
     validate_template_composition,
 )
@@ -1115,9 +1116,9 @@ def create_uploaded_template(
             processing_mode = "preserved_flattened"
             tpl.save()
         else:
-            # Universal Auto Mode: check OCR + Visual Region extraction first on raster uploads
+            # Universal Auto/Editable Mode: check OCR + Visual Region extraction first on raster uploads
             ocr_regions_list = (pre_ocr_res or {}).get("regions") or []
-            if mode_choice == "auto" and preview_bytes and (ocr_regions_list or p_ext_final in {".png", ".jpg", ".jpeg", ".webp"}):
+            if mode_choice in {"auto", "editable"} and preview_bytes and (ocr_regions_list or p_ext_final in {".png", ".jpg", ".jpeg", ".webp"}):
                 stages_completed.append("Detecting Text")
                 vis_res = None
                 try:
@@ -1179,12 +1180,14 @@ def create_uploaded_template(
                 tpl.save()
     else:
         stages_completed.append("Preparing Layers")
+        if isinstance(tpl.canvas_json, dict) and isinstance(tpl.canvas_json.get("objects"), list):
+            tpl.canvas_json["objects"] = deduplicate_canvas_objects(tpl.canvas_json["objects"])
         tpl.default_data.setdefault("template_mode", "editable")
         detected_text_count = len([
             o for o in (tpl.canvas_json.get("objects") or [])
             if isinstance(o, dict) and o.get("type") in {"textbox", "i-text", "text"}
         ])
-        tpl.save(update_fields=["default_data"])
+        tpl.save(update_fields=["canvas_json", "default_data"])
 
     # Mandatory Validation Gate before Publishing
     validation = validate_template_composition(tpl)

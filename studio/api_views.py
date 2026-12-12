@@ -27,6 +27,7 @@ from .ocr_service import (
     extract_image_region,
     generate_clean_cover_patch,
 )
+from .template_builder import deduplicate_canvas_objects
 
 from .models import (
     Category,
@@ -697,15 +698,22 @@ def api_publish_template(request):
     height = max(120, min(4000, int(payload.get("height", 700) or 700)))
     pages_in = payload.get("pages") if isinstance(payload.get("pages"), list) else []
     if len(pages_in) > 1:
+        for pg in pages_in:
+            if isinstance(pg, dict) and isinstance(pg.get("canvas_json"), dict) and isinstance(pg["canvas_json"].get("objects"), list):
+                pg["canvas_json"]["objects"] = deduplicate_canvas_objects(pg["canvas_json"]["objects"])
         canvas_json = {"width": width, "height": height, "pages": pages_in}
     elif pages_in:
         cjson = pages_in[0].get("canvas_json") if isinstance(pages_in[0], dict) else {}
         canvas_json = dict(cjson) if isinstance(cjson, dict) else {"objects": []}
+        if isinstance(canvas_json.get("objects"), list):
+            canvas_json["objects"] = deduplicate_canvas_objects(canvas_json["objects"])
         canvas_json["width"] = width
         canvas_json["height"] = height
     else:
         raw_cjson = payload.get("canvas_json")
         canvas_json = dict(raw_cjson) if isinstance(raw_cjson, dict) else {"objects": []}
+        if isinstance(canvas_json.get("objects"), list):
+            canvas_json["objects"] = deduplicate_canvas_objects(canvas_json["objects"])
 
     edit_tpl_id = payload.get("template_id")
     existing_tpl = None

@@ -1,4 +1,5 @@
 import base64
+import hashlib
 import io
 import json
 import os
@@ -90,29 +91,42 @@ def _rgb_to_hex(rgb):
     return f"#{r:02x}{g:02x}{b:02x}"
 
 
-def _sample_region_colors(rgb_img, x, y, w, h):
+def _in_any_box(x, y, boxes):
+    for bx0, by0, bx1, by1 in boxes:
+        if bx0 <= x < bx1 and by0 <= y < by1:
+            return True
+    return False
+
+
+def _sample_region_colors(rgb_img, x, y, w, h, exclude_boxes=None):
     """Sample surrounding background color and dominant contrasting foreground text color."""
     img_w, img_h = rgb_img.size
     x0 = max(0, int(round(x)))
     y0 = max(0, int(round(y)))
     x1 = min(img_w, max(x0 + 1, int(round(x + w))))
     y1 = min(img_h, max(y0 + 1, int(round(y + h))))
+    other_boxes = [
+        b for b in (exclude_boxes or [])
+        if not (b[0] == x0 and b[1] == y0 and b[2] == x1 and b[3] == y1)
+    ]
 
-    pad = max(3, min(10, int(round(h * 0.25))))
+    pad = max(4, min(12, int(round(h * 0.28))))
     px0 = max(0, x0 - pad)
     py0 = max(0, y0 - pad)
     px1 = min(img_w, x1 + pad)
     py1 = min(img_h, y1 + pad)
 
     border_pixels = []
-    # Top & bottom strips outside text bbox
+    # Top & bottom strips outside text bbox (excluding neighbor text boxes)
     for yy in list(range(py0, y0)) + list(range(y1, py1)):
         for xx in range(px0, px1, max(1, (px1 - px0) // 24)):
-            border_pixels.append(rgb_img.getpixel((xx, yy)))
+            if not _in_any_box(xx, yy, other_boxes):
+                border_pixels.append(rgb_img.getpixel((xx, yy)))
     # Left & right strips outside text bbox
     for xx in list(range(px0, x0)) + list(range(x1, px1)):
         for yy in range(y0, y1, max(1, (y1 - y0) // 12)):
-            border_pixels.append(rgb_img.getpixel((xx, yy)))
+            if not _in_any_box(xx, yy, other_boxes):
+                border_pixels.append(rgb_img.getpixel((xx, yy)))
 
     if border_pixels:
         bg_rgb = (
@@ -123,19 +137,19 @@ def _sample_region_colors(rgb_img, x, y, w, h):
     else:
         bg_rgb = rgb_img.getpixel((max(0, x0 - 1), max(0, y0 - 1)))
 
-    # Sample interior pixels furthest in luminance/RGB distance from bg_rgb without blurring thin strokes
+    # Sample interior ink pixels (median of top contrasting band preserves true hue over JPEG ringing)
     inner = rgb_img.crop((x0, y0, x1, y1))
     if inner.width * inner.height > 12000:
         inner.thumbnail((120, 48), Image.Resampling.NEAREST)
     best_pixels = []
     for px in inner.getdata():
         dist = abs(px[0] - bg_rgb[0]) + abs(px[1] - bg_rgb[1]) + abs(px[2] - bg_rgb[2])
-        if dist > 45:
+        if dist > 40:
             best_pixels.append((dist, px))
 
     if best_pixels:
         best_pixels.sort(key=lambda item: item[0], reverse=True)
-        top_n = [p for _, p in best_pixels[: max(1, min(24, len(best_pixels) // 12))]]
+        top_n = [p for _, p in best_pixels[: max(1, min(len(best_pixels), max(24, len(best_pixels) // 3)))]]
         fg_rgb = (
             statistics.median(p[0] for p in top_n),
             statistics.median(p[1] for p in top_n),
@@ -156,7 +170,15 @@ def _infer_universal_region_role(text, y_norm, category_slug=""):
         any(k in low for k in ("ganesh", "ganesha", "bismillah", "ik onkar", "||"))
         or (
             any(k in low for k in ("shri", "shree"))
-            and not any(v in low for v in ("vatika", "lawn", "palace", "nagar", "garden", "hall", "hotel", "residency", "marg", "road"))
+            and not any(
+                v in low
+                for v in (
+                    "vatika", "lawn", "palace", "nagar", "garden", "hall",
+                    "hotel", "residency", "marg", "road", "banquet", "farmhouse",
+                    "resort", "courtyard", "mandapam", "enclave", "colony",
+                    "sector", "plaza", "tower", "avenue", "street",
+                )
+            )
         )
     ):
         return "Top Blessing"
@@ -208,12 +230,12 @@ def _score_ocr_region(text, rx, rw, rh, img_w):
     needs_review = conf < 0.72
 
     cx_norm = (rx + rw / 2.0) / max(1.0, float(img_w))
-    if 0.36 <= cx_norm <= 0.64:
-        align = "center"
-    elif cx_norm < 0.36:
+    if rx < img_w * 0.14 and cx_norm < 0.30:
         align = "left"
-    else:
+    elif (rx + rw) > img_w * 0.86 and cx_norm > 0.70:
         align = "right"
+    else:
+        align = "center"
 
     if rh >= 32:
         font_hint = "Playfair Display"
@@ -298,23 +320,45 @@ def detect_image_text_regions(image_source, target_width=None, target_height=Non
     sx = out_w / max(1.0, float(nat_w))
     sy = out_h / max(1.0, float(nat_h))
 
-    regions = []
-    for idx, item in enumerate(raw_ocr.get("regions") or []):
+    raw_items = []
+    raw_boxes = []
+    for item in raw_ocr.get("regions") or []:
         text = str(item.get("text") or "").strip()
         if not text:
+            continue
+        alnum_count = sum(1 for c in text if c.isalnum())
+        if alnum_count < 2 and text not in {"&", "+"} and not text.isdigit():
+            continue
+        if len(text) >= 4 and (alnum_count / len(text)) < 0.35:
             continue
         rx = float(item.get("x") or 0)
         ry = float(item.get("y") or 0)
         rw = max(8.0, float(item.get("width") or 20))
         rh = max(8.0, float(item.get("height") or 12))
-        bg_hex, fg_hex = _sample_region_colors(rgb_img, rx, ry, rw, rh)
+        raw_items.append((text, rx, ry, rw, rh))
+        raw_boxes.append((
+            max(0, int(round(rx)) - 2),
+            max(0, int(round(ry)) - 2),
+            min(nat_w, int(round(rx + rw)) + 2),
+            min(nat_h, int(round(ry + rh)) + 2),
+        ))
+
+    regions = []
+    seen_ids = set()
+    for idx, (text, rx, ry, rw, rh) in enumerate(raw_items):
+        bg_hex, fg_hex = _sample_region_colors(rgb_img, rx, ry, rw, rh, exclude_boxes=raw_boxes)
         scaled_h = rh * sy
-        est_font_size = max(9.0, round(scaled_h * 0.92, 1))
+        est_font_size = max(9.0, round(scaled_h * 0.84, 1))
         role = _infer_universal_region_role(text, (ry + rh / 2.0) / max(1.0, nat_h), category_slug=category_slug)
         conf, needs_review, align, font_hint = _score_ocr_region(text, rx, rw, rh, nat_w)
+        sig = f"{round(rx / max(1.0, nat_w), 3)}:{round(ry / max(1.0, nat_h), 3)}:{text.lower()}"
+        reg_id = "ocr_" + hashlib.sha1(sig.encode("utf-8")).hexdigest()[:10]
+        if reg_id in seen_ids:
+            reg_id = f"{reg_id}_{idx + 1}"
+        seen_ids.add(reg_id)
         regions.append(
             {
-                "id": f"ocr_{idx + 1}",
+                "id": reg_id,
                 "text": text,
                 "x": round(rx * sx, 1),
                 "y": round(ry * sy, 1),
@@ -355,8 +399,8 @@ def _to_image_coords(x, y, w, h, nat_w, nat_h, canvas_w=None, canvas_h=None):
     return x0, y0, max(x0 + 4, x1), max(y0 + 4, y1)
 
 
-def generate_clean_cover_patch(
-    image_source,
+def _render_clean_cover_patch_pil(
+    rgb_img,
     x,
     y,
     width,
@@ -365,52 +409,77 @@ def generate_clean_cover_patch(
     color=None,
     canvas_w=None,
     canvas_h=None,
-    pad_px=4,
-    return_bytes=False,
+    pad_px=None,
+    exclude_boxes=None,
 ):
-    """
-    Create a non-destructive cover patch PNG data URL to cleanly hide baked-in text or objects
-    by bilinearly interpolating surrounding background pixels (or solid fill), without altering
-    the original template image file.
-    """
-    rgb_img = _open_rgb_image(image_source)
     nat_w, nat_h = rgb_img.size
     x0, y0, x1, y1 = _to_image_coords(x, y, width, height, nat_w, nat_h, canvas_w, canvas_h)
+    box_h = max(4, y1 - y0)
 
-    px0 = max(0, x0 - int(pad_px))
-    py0 = max(0, y0 - int(pad_px))
-    px1 = min(nat_w, x1 + int(pad_px))
-    py1 = min(nat_h, y1 + int(pad_px))
+    if pad_px is None:
+        pad_x = max(5, min(16, int(round(box_h * 0.22))))
+        pad_y = max(4, min(14, int(round(box_h * 0.18))))
+    else:
+        pad_x = int(pad_px)
+        pad_y = int(pad_px)
+
+    px0 = max(0, x0 - pad_x)
+    py0 = max(0, y0 - pad_y)
+    px1 = min(nat_w, x1 + pad_x)
+    py1 = min(nat_h, y1 + pad_y)
     pw = max(4, px1 - px0)
     ph = max(4, py1 - py0)
 
     if mode == "solid":
         fill_hex = color
         if not fill_hex:
-            fill_hex, _ = _sample_region_colors(rgb_img, x0, y0, x1 - x0, y1 - y0)
+            fill_hex, _ = _sample_region_colors(rgb_img, x0, y0, x1 - x0, y1 - y0, exclude_boxes=exclude_boxes)
         patch = Image.new("RGBA", (pw, ph), fill_hex)
     else:
-        # Edge-interpolated clean paper/gradient patch from perimeter pixels,
-        # filtering out any dark ink/ornament outliers on the box boundary so streaks never bleed across.
+        # Edge-interpolated clean paper/gradient patch from perimeter pixels outside text,
+        # excluding any neighbor OCR boxes and dark ink/ornament outliers so strokes never bleed across.
         patch = Image.new("RGBA", (pw, ph))
         pix = patch.load()
-        raw_top = [rgb_img.getpixel((px0 + ix, max(0, py0 - 1))) for ix in range(pw)]
-        raw_bot = [rgb_img.getpixel((px0 + ix, min(nat_h - 1, py1))) for ix in range(pw)]
-        raw_left = [rgb_img.getpixel((max(0, px0 - 1), py0 + iy)) for iy in range(ph)]
-        raw_right = [rgb_img.getpixel((min(nat_w - 1, px1), py0 + iy)) for iy in range(ph)]
+        other_boxes = [
+            b for b in (exclude_boxes or [])
+            if not (b[0] <= x0 + 2 and b[2] >= x1 - 2 and b[1] <= y0 + 2 and b[3] >= y1 - 2)
+        ]
 
-        all_edge = raw_top + raw_bot + raw_left + raw_right
+        def _sample_ring_pixel(sx, sy, fallback):
+            for offset in (0, 2, 4):
+                cx = max(0, min(nat_w - 1, sx))
+                cy = max(0, min(nat_h - 1, sy))
+                if not _in_any_box(cx, cy, other_boxes):
+                    return rgb_img.getpixel((cx, cy))
+                sy = sy - offset if sy < py0 else sy + offset
+            return fallback
+
+        raw_top = [rgb_img.getpixel((px0 + ix, max(0, py0 - 2))) for ix in range(pw)]
+        raw_bot = [rgb_img.getpixel((px0 + ix, min(nat_h - 1, py1 + 1))) for ix in range(pw)]
+        raw_left = [rgb_img.getpixel((max(0, px0 - 2), py0 + iy)) for iy in range(ph)]
+        raw_right = [rgb_img.getpixel((min(nat_w - 1, px1 + 1), py0 + iy)) for iy in range(ph)]
+
+        all_edge = [
+            p for p in (raw_top + raw_bot + raw_left + raw_right)
+        ]
         med_bg = (
             int(statistics.median(p[0] for p in all_edge)),
             int(statistics.median(p[1] for p in all_edge)),
             int(statistics.median(p[2] for p in all_edge)),
         )
 
+        # Refine perimeter samples by skipping neighbor boxes
+        if other_boxes:
+            raw_top = [_sample_ring_pixel(px0 + ix, py0 - 2, med_bg) for ix in range(pw)]
+            raw_bot = [_sample_ring_pixel(px0 + ix, py1 + 1, med_bg) for ix in range(pw)]
+            raw_left = [_sample_ring_pixel(px0 - 2, py0 + iy, med_bg) for iy in range(ph)]
+            raw_right = [_sample_ring_pixel(px1 + 1, py0 + iy, med_bg) for iy in range(ph)]
+
         def _clean_edge(seq):
             cleaned = []
             for p in seq:
                 dist = abs(p[0] - med_bg[0]) + abs(p[1] - med_bg[1]) + abs(p[2] - med_bg[2])
-                cleaned.append(med_bg if dist > 26 else p)
+                cleaned.append(med_bg if dist > 24 else p)
             return cleaned
 
         top_row = _clean_edge(raw_top)
@@ -421,13 +490,13 @@ def generate_clean_cover_patch(
         for iy in range(ph):
             ty = iy / max(1, ph - 1)
             lr = left_col[iy]
+            rr = right_col[iy]
             for ix in range(pw):
                 tx = ix / max(1, pw - 1)
                 tb_r = top_row[ix][0] * (1.0 - ty) + bot_row[ix][0] * ty
                 tb_g = top_row[ix][1] * (1.0 - ty) + bot_row[ix][1] * ty
                 tb_b = top_row[ix][2] * (1.0 - ty) + bot_row[ix][2] * ty
 
-                rr = right_col[iy]
                 lr_r = lr[0] * (1.0 - tx) + rr[0] * tx
                 lr_g = lr[1] * (1.0 - tx) + rr[1] * tx
                 lr_b = lr[2] * (1.0 - tx) + rr[2] * tx
@@ -437,15 +506,50 @@ def generate_clean_cover_patch(
                 b = int(round((tb_b + lr_b) * 0.5))
                 pix[ix, iy] = (max(0, min(255, r)), max(0, min(255, g)), max(0, min(255, b)), 255)
 
-        patch = patch.filter(ImageFilter.GaussianBlur(radius=1.2))
-        # Soft feather on outer 2px edge so patch melts into textured backgrounds
-        if pw > 8 and ph > 8:
+        patch = patch.filter(ImageFilter.GaussianBlur(radius=1.0))
+        # Feather only the outermost 1px rim so inner text pixels remain 100% opaque
+        if pw > 10 and ph > 10:
             alpha = Image.new("L", (pw, ph), 255)
             adraw = ImageDraw.Draw(alpha)
-            adraw.rectangle((0, 0, pw - 1, ph - 1), outline=150)
-            if pw > 12 and ph > 12:
-                adraw.rectangle((1, 1, pw - 2, ph - 2), outline=220)
+            adraw.rectangle((0, 0, pw - 1, ph - 1), outline=185)
             patch.putalpha(alpha)
+
+    return patch, px0, py0, pw, ph, nat_w, nat_h
+
+
+def generate_clean_cover_patch(
+    image_source,
+    x,
+    y,
+    width,
+    height,
+    mode="inpaint",
+    color=None,
+    canvas_w=None,
+    canvas_h=None,
+    pad_px=None,
+    return_bytes=False,
+    exclude_boxes=None,
+):
+    """
+    Create a non-destructive cover patch PNG data URL to cleanly hide baked-in text or objects
+    by bilinearly interpolating surrounding background pixels (or solid fill), without altering
+    the original template image file.
+    """
+    rgb_img = _open_rgb_image(image_source)
+    patch, px0, py0, pw, ph, nat_w, nat_h = _render_clean_cover_patch_pil(
+        rgb_img,
+        x,
+        y,
+        width,
+        height,
+        mode=mode,
+        color=color,
+        canvas_w=canvas_w,
+        canvas_h=canvas_h,
+        pad_px=pad_px,
+        exclude_boxes=exclude_boxes,
+    )
 
     buf = io.BytesIO()
     patch.save(buf, format="PNG")
@@ -460,10 +564,61 @@ def generate_clean_cover_patch(
         "y": round(py0 * sy_out, 1),
         "width": round(pw * sx_out, 1),
         "height": round(ph * sy_out, 1),
+        "nat_x": px0,
+        "nat_y": py0,
+        "nat_width": pw,
+        "nat_height": ph,
     }
     if return_bytes:
         out["png_bytes"] = png_bytes
     return out
+
+
+def create_clean_background_image(image_source, regions, canvas_w=None, canvas_h=None, pad_px=None):
+    """
+    Create a non-destructive PNG copy of image_source with all detected text regions visually removed
+    via surrounding-pixel inpainting, while preserving all artwork, borders, florals, and illustrations.
+    """
+    rgb_img = _open_rgb_image(image_source)
+    nat_w, nat_h = rgb_img.size
+    clean_img = rgb_img.copy().convert("RGBA")
+
+    exclude_boxes = []
+    for reg in (regions or []):
+        if not isinstance(reg, dict):
+            continue
+        x0, y0, x1, y1 = _to_image_coords(
+            reg.get("x", 0),
+            reg.get("y", 0),
+            reg.get("width", 10),
+            reg.get("height", 10),
+            nat_w,
+            nat_h,
+            canvas_w,
+            canvas_h,
+        )
+        exclude_boxes.append((max(0, x0 - 2), max(0, y0 - 2), min(nat_w, x1 + 2), min(nat_h, y1 + 2)))
+
+    for reg in (regions or []):
+        if not isinstance(reg, dict):
+            continue
+        patch, px0, py0, _pw, _ph, _, _ = _render_clean_cover_patch_pil(
+            rgb_img,
+            reg.get("x", 0),
+            reg.get("y", 0),
+            reg.get("width", 10),
+            reg.get("height", 10),
+            mode="inpaint",
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+            pad_px=pad_px,
+            exclude_boxes=exclude_boxes,
+        )
+        clean_img.paste(patch, (px0, py0), patch)
+
+    buf = io.BytesIO()
+    clean_img.convert("RGB").save(buf, format="PNG")
+    return buf.getvalue()
 
 
 def extract_image_region(
