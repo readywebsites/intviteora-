@@ -536,6 +536,25 @@ def deduplicate_canvas_objects(objects):
     return cleaned
 
 
+def is_single_image_canvas(canvas_json):
+    if not isinstance(canvas_json, dict):
+        return False
+    objects = canvas_json.get("objects")
+    if not isinstance(objects, list) or not objects:
+        pages = canvas_json.get("pages")
+        if isinstance(pages, list) and pages and isinstance(pages[0], dict):
+            page = pages[0]
+            page_objects = page.get("objects") or (page.get("canvas_json") or {}).get("objects")
+            if page_objects:
+                objects = page_objects
+    return bool(
+        isinstance(objects, list)
+        and len(objects) == 1
+        and isinstance(objects[0], dict)
+        and str(objects[0].get("type") or "").lower() == "image"
+    )
+
+
 def _find_matching_existing_text(existing_objs, reg_id, cx_box, cy_box):
     """Locate an existing editable text layer matching ocrRegionId or spatial center for idempotent reprocessing."""
     text_objs = [
@@ -595,6 +614,7 @@ def build_auto_converted_design_json(
     # Create a non-destructive cleaned background copy with detected text visually inpainted out,
     # keeping the original uploaded preview_image untouched.
     bg_src_url = img_url
+    reconstruction_errors = []
     if raw_bytes and ocr_regions:
         try:
             clean_bg_bytes = create_clean_background_image(
@@ -605,7 +625,8 @@ def build_auto_converted_design_json(
             )
             if clean_bg_bytes:
                 bg_src_url = save_asset_cb("clean_background.png", clean_bg_bytes)
-        except Exception:
+        except Exception as exc:
+            reconstruction_errors.append(f"Clean background reconstruction failed: {exc}")
             bg_src_url = img_url
 
     objects = []
@@ -636,6 +657,7 @@ def build_auto_converted_design_json(
     # 1. Extract only genuine isolated photo regions or edge/corner decor outside central text zone
     #    so missed calligraphy/script headings in the center never become uneditable image cutouts.
     extracted_visuals = []
+    visual_extraction_errors = []
     vis_cw = float((visual_res or {}).get("canvas_width") or canvas_w or 1.0)
     vis_ch = float((visual_res or {}).get("canvas_height") or canvas_h or 1.0)
     for idx, vreg in enumerate(vis_regions[:4]):
@@ -713,7 +735,8 @@ def build_auto_converted_design_json(
                 "layerName": vreg["label"],
             })
             extracted_visuals.append(vreg)
-        except Exception:
+        except Exception as exc:
+            visual_extraction_errors.append(f"Visual region {vreg.get('id') or idx + 1} could not be extracted: {exc}")
             continue
 
     # 2. Reconstruct background behind OCR text regions & place independent editable Textboxes (1:1, stable IDs)
@@ -775,8 +798,8 @@ def build_auto_converted_design_json(
                 "isTextCoverPatch": True,
                 "layerName": f"Cover Patch: {reg.get('role') or 'Text'}",
             })
-        except Exception:
-            pass
+        except Exception as exc:
+            reconstruction_errors.append(f"Text cover patch for region {reg_id} failed: {exc}")
 
         font_sz = max(10.0, float(reg.get("font_size") or 18.0) * min(sx_to_img, sy_to_img) * contain_scale)
         role = reg.get("role") or "Text Region"
@@ -827,6 +850,8 @@ def build_auto_converted_design_json(
         "visual_regions": extracted_visuals,
         "review_items": review_items,
         "paper_bg_color": paper_bg,
+        "background_reconstruction_errors": reconstruction_errors,
+        "visual_extraction_errors": visual_extraction_errors,
     }
     return {
         "version": "5.3.0",
@@ -835,6 +860,114 @@ def build_auto_converted_design_json(
         "background": "#ffffff",
         "objects": objects,
     }, defaults
+
+
+def build_raster_template_design_json(
+    tpl,
+    raw_bytes,
+    img_url,
+    nat_w,
+    nat_h,
+    save_asset_cb,
+    ocr_res=None,
+    existing_canvas_json=None,
+):
+    """Create editable raster layers while preserving the original uploaded image."""
+    canvas_w, canvas_h = _resolve_canvas_dims(tpl, nat_w or 500, nat_h or 700)
+    category_slug = tpl.category.slug if tpl.category_id and tpl.category else "other"
+    if ocr_res is None:
+        ocr_res = detect_image_text_regions(
+            raw_bytes,
+            target_width=canvas_w,
+            target_height=canvas_h,
+            category_slug=category_slug,
+        )
+
+    ocr_regions = ocr_res.get("regions") or []
+    visual_res = {"visual_regions": [], "canvas_width": canvas_w, "canvas_height": canvas_h}
+    visual_error = ""
+    try:
+        visual_res = detect_visual_regions(
+            raw_bytes,
+            ocr_regions=ocr_regions,
+            canvas_w=canvas_w,
+            canvas_h=canvas_h,
+        )
+    except Exception as exc:
+        visual_error = f"Visual segmentation failed: {exc}"
+
+    detected_visual_count = len((visual_res or {}).get("visual_regions") or [])
+    if ocr_regions or detected_visual_count:
+        canvas_json, defaults = build_auto_converted_design_json(
+            tpl,
+            raw_bytes,
+            img_url,
+            nat_w,
+            nat_h,
+            ocr_res,
+            visual_res,
+            save_asset_cb,
+            existing_canvas_json=existing_canvas_json,
+        )
+        if not ocr_regions:
+            category_json, category_defaults = build_editable_design_json_for_template(
+                tpl, include_photo_frame=False
+            )
+            category_text = [
+                obj
+                for obj in (category_json.get("objects") or [])
+                if isinstance(obj, dict)
+                and str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
+            ]
+            canvas_json["objects"] = deduplicate_canvas_objects(
+                list(canvas_json.get("objects") or []) + category_text
+            )
+            defaults.update(category_defaults)
+        processing_mode = "auto_ocr_reconstructed" if ocr_regions else "auto_visual_reconstructed"
+    else:
+        canvas_json, defaults = build_editable_design_json_for_template(
+            tpl, include_photo_frame=False
+        )
+        processing_mode = "category_layered"
+
+    review_items = list(defaults.get("review_items") or [])
+    reconstruction_errors = list(defaults.get("background_reconstruction_errors") or [])
+    visual_errors = list(defaults.get("visual_extraction_errors") or [])
+    if visual_error:
+        visual_errors.append(visual_error)
+    ocr_available = bool(ocr_res.get("ocr_available"))
+    manual_review_required = bool(
+        not ocr_available
+        or not ocr_regions
+        or review_items
+        or reconstruction_errors
+        or visual_errors
+    )
+    if not ocr_available:
+        manual_review_reason = "OCR was unavailable; verify all text and artwork in the Builder."
+    elif not ocr_regions:
+        manual_review_reason = "No text regions were detected; verify the uploaded artwork in the Builder."
+    elif review_items:
+        manual_review_reason = "Review low-confidence OCR text before publishing."
+    elif reconstruction_errors or visual_errors:
+        manual_review_reason = "Some image regions could not be reconstructed automatically."
+    else:
+        manual_review_reason = ""
+    defaults.update({
+        "template_mode": "editable",
+        "processing_mode": processing_mode,
+        "ocr_available": ocr_available,
+        "ocr_engine": ocr_res.get("engine", ""),
+        "ocr_error": ocr_res.get("error", "") if not ocr_available else "",
+        "detected_text_count": len(ocr_regions),
+        "detected_visual_count": detected_visual_count,
+        "manual_review_required": manual_review_required,
+        "manual_review_reason": manual_review_reason,
+        "background_reconstruction_errors": reconstruction_errors,
+        "visual_extraction_errors": visual_errors,
+        "original_flattened_url": img_url,
+    })
+    return canvas_json, defaults
 
 
 def parse_svg_to_editable_design_json(svg_bytes, save_asset_cb, default_bg="#fbf6ee"):
@@ -1383,6 +1516,15 @@ def reprocess_template_design_json(tpl, save_asset_cb=None, force_reocr=False):
 
     defs = dict(tpl.default_data) if isinstance(tpl.default_data, dict) else {}
     existing_cjson = tpl.canvas_json if isinstance(tpl.canvas_json, dict) else {}
+    existing_objects = existing_cjson.get("objects") if isinstance(existing_cjson.get("objects"), list) else []
+    single_image = is_single_image_canvas(existing_cjson)
+
+    if tpl.has_editable_design_json() and not single_image:
+        cjson_copy = dict(existing_cjson)
+        if isinstance(cjson_copy.get("objects"), list):
+            cjson_copy["objects"] = deduplicate_canvas_objects(existing_objects)
+        tpl.canvas_json = cjson_copy
+        return "deduplicated"
 
     if tpl.preview_image:
         raw_prev, nat_w, nat_h = _read_image_bytes_and_dims(tpl.preview_image)
@@ -1403,43 +1545,55 @@ def reprocess_template_design_json(tpl, save_asset_cb=None, force_reocr=False):
             else:
                 ocr_res = detect_image_text_regions(raw_prev, target_width=cw_t, target_height=ch_t, category_slug=cat_s)
 
-            if ocr_res.get("regions"):
-                vis_res = detect_visual_regions(
-                    raw_prev,
-                    ocr_regions=ocr_res["regions"],
-                    canvas_w=cw_t,
-                    canvas_h=ch_t,
-                )
-                conv_json, copy_defs = build_auto_converted_design_json(
-                    tpl,
-                    raw_prev,
-                    tpl.preview_image.url,
-                    nat_w,
-                    nat_h,
-                    ocr_res,
-                    vis_res,
-                    save_asset_cb,
-                    existing_canvas_json=existing_cjson,
-                )
-                tpl.canvas_json = conv_json
-                tpl.canvas_width = conv_json.get("width", cw_t)
-                tpl.canvas_height = conv_json.get("height", ch_t)
-                defs.update(copy_defs)
-                tpl.default_data = defs
-                return "auto_ocr_reconstructed"
+            conv_json, copy_defs = build_raster_template_design_json(
+                tpl,
+                raw_prev,
+                tpl.preview_image.url,
+                nat_w,
+                nat_h,
+                save_asset_cb,
+                ocr_res=ocr_res,
+                existing_canvas_json=existing_cjson,
+            )
+            tpl.canvas_json = conv_json
+            tpl.canvas_width = conv_json.get("width", cw_t)
+            tpl.canvas_height = conv_json.get("height", ch_t)
+            defs.update(copy_defs)
+            validation = validate_template_composition(tpl)
+            processing_status = (
+                "Processing Failed" if not validation["passed"]
+                else ("Manual Review Required" if copy_defs.get("manual_review_required") else "Ready to Edit")
+            )
+            stages = ["Uploaded", "OCR Processing"]
+            if copy_defs.get("detected_text_count"):
+                stages.append("Background Reconstruction")
+            stages.extend(["Editable Layers Generated", processing_status])
+            defs["processing_report"] = {
+                "file_type": os.path.splitext(tpl.preview_image.name)[1].lstrip(".").lower(),
+                "processing_mode": copy_defs.get("processing_mode", "category_layered"),
+                "processing_status": processing_status,
+                "manual_review_required": bool(copy_defs.get("manual_review_required")),
+                "manual_review_reason": copy_defs.get("manual_review_reason", ""),
+                "ocr_available": bool(copy_defs.get("ocr_available")),
+                "ocr_error": copy_defs.get("ocr_error", ""),
+                "detected_text_count": int(copy_defs.get("detected_text_count") or 0),
+                "detected_visual_count": int(copy_defs.get("detected_visual_count") or 0),
+                "editable_text_layer_count": validation["metrics"].get("text_layers", 0),
+                "needs_review_count": max(
+                    len(copy_defs.get("review_items") or []),
+                    int(bool(copy_defs.get("manual_review_required"))),
+                ),
+                "review_items": copy_defs.get("review_items") or [],
+                "validation": validation,
+                "stages": stages,
+            }
+            tpl.default_data = defs
+            return copy_defs.get("processing_mode", "category_layered")
 
-            # Zero OCR regions (clean background artwork) -> preserve existing editable JSON if present
-            if tpl.has_editable_design_json() and not force_reocr:
-                cjson_copy = dict(existing_cjson)
-                if isinstance(cjson_copy.get("objects"), list):
-                    cjson_copy["objects"] = deduplicate_canvas_objects(cjson_copy["objects"])
-                tpl.canvas_json = cjson_copy
-                return "deduplicated"
-
-    if tpl.has_editable_design_json() and not force_reocr and not tpl.preview_image:
+    if tpl.has_editable_design_json() and not tpl.preview_image:
         cjson_copy = dict(existing_cjson)
         if isinstance(cjson_copy.get("objects"), list):
-            cjson_copy["objects"] = deduplicate_canvas_objects(cjson_copy["objects"])
+            cjson_copy["objects"] = deduplicate_canvas_objects(existing_objects)
         tpl.canvas_json = cjson_copy
         return "deduplicated"
 

@@ -23,3 +23,5 @@ A full-featured online graphic & invitation design studio built with Python, Dja
 .\env\Scripts\python.exe manage.py runserver
 ```
 Open `http://127.0.0.1:8000/` (or `http://127.0.0.1:8000/studio/` to jump straight into the blank design canvas) and `http://127.0.0.1:8000/admin/`.
+
+Raster invitation uploads use Windows OCR when available. On non-Windows hosts, install Tesseract OCR and make its executable available on `PATH`; `INVITEORA_TESSERACT_CMD` can point to a custom executable and `INVITEORA_TESSERACT_LANG` selects installed language packs (default: `eng`). If neither OCR engine is available, the upload remains intact, category text layers are generated, and Admin marks the template for manual review.

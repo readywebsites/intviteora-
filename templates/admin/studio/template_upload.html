@@ -29,14 +29,13 @@
       <span id="pipeline-stage-note" style="font-size:12px;color:#7c6f62;">Preparing...</span>
     </div>
     <div id="pipeline-stages" style="display:flex;flex-wrap:wrap;gap:6px;">
-      <span class="inv-pill" data-stage="Uploading">1. Uploading</span>
-      <span class="inv-pill" data-stage="Analyzing">2. Analyzing</span>
-      <span class="inv-pill" data-stage="Detecting Text">3. Detecting Text</span>
-      <span class="inv-pill" data-stage="Detecting Images">4. Detecting Images</span>
-      <span class="inv-pill" data-stage="Preparing Layers">5. Preparing Layers</span>
-      <span class="inv-pill" data-stage="Reconstructing Background">6. Reconstructing BG</span>
-      <span class="inv-pill" data-stage="Ready for Review">7. Ready for Review</span>
-      <span class="inv-pill" data-stage="Published">8. Published</span>
+      <span class="inv-pill" data-stage="Uploaded">1. Uploaded</span>
+      <span class="inv-pill" data-stage="OCR Processing">2. OCR Processing</span>
+      <span class="inv-pill" data-stage="Background Reconstruction">3. Background Reconstruction</span>
+      <span class="inv-pill" data-stage="Editable Layers Generated">4. Editable Layers Generated</span>
+      <span class="inv-pill" data-stage="Ready to Edit">5. Ready to Edit</span>
+      <span class="inv-pill" data-stage="Manual Review Required">6. Manual Review Required</span>
+      <span class="inv-pill" data-stage="Processing Failed">7. Processing Failed</span>
     </div>
   </div>
 
@@ -193,7 +192,6 @@
                   style="width:100%;box-sizing:border-box;padding:8px 10px;border:1px solid #d7cfc2;border-radius:8px;font-size:13px;">
             <option value="auto" selected>Universal Automatic (OCR + Visual Extraction + Layers)</option>
             <option value="editable">Force Clean Background + Category Layers</option>
-            <option value="flattened">Preserve Single Flattened Image (Manual OCR later)</option>
           </select>
         </div>
 
@@ -296,12 +294,14 @@
     document.querySelectorAll("#pipeline-stages [data-stage]").forEach((pill) => {
       const name = pill.getAttribute("data-stage");
       if (activeOrDoneList.includes(name)) {
-        pill.className = "inv-pill inv-pill-published";
+        pill.className = name === "Manual Review Required" || name === "Processing Failed"
+          ? "inv-pill inv-pill-draft"
+          : "inv-pill inv-pill-published";
       } else {
         pill.className = "inv-pill";
       }
     });
-    stageNote.textContent = isWorking ? "Processing file, running OCR & building editable layers..." : "Completed";
+    if (isWorking) stageNote.textContent = "Processing file, running OCR & building editable layers...";
   }
 
   function renderReview(data) {
@@ -338,14 +338,31 @@
     const metrics = val.metrics || {};
     document.getElementById("rev-metrics").innerHTML =
       `Total Layers: <strong>${metrics.total_layers ?? "-"}</strong> &middot; ` +
-      `Editable Text Layers: <strong>${rep.detected_text_count ?? metrics.text_layers ?? 0}</strong> &middot; ` +
+      `Editable Text Layers: <strong>${rep.editable_text_layer_count ?? metrics.text_layers ?? 0}</strong> &middot; ` +
+      `OCR Text Regions: <strong>${rep.detected_text_count ?? 0}</strong> &middot; ` +
       `Extracted Visuals / Images: <strong>${rep.detected_visual_count ?? metrics.image_or_frame_layers ?? 0}</strong>`;
 
     const valBox = document.getElementById("rev-validation-box");
     const msgs = [];
+    if (rep.processing_status) {
+      const color = rep.processing_status === "Ready to Edit" ? "#166534" : "#92400e";
+      msgs.push(`<div style="font-weight:700;color:${color};">${rep.processing_status}</div>`);
+    }
     (val.errors || []).forEach((e) => msgs.push(`<div style="color:#991b1b;">&#9888; ${e}</div>`));
     (val.warnings || []).forEach((w) => msgs.push(`<div style="color:#92400e;">&#9432; ${w}</div>`));
     valBox.innerHTML = msgs.join("");
+    if (rep.ocr_error) {
+      const ocrError = document.createElement("div");
+      ocrError.style.color = "#92400e";
+      ocrError.textContent = `OCR: ${rep.ocr_error}`;
+      valBox.appendChild(ocrError);
+    }
+    if (rep.manual_review_reason) {
+      const reviewReason = document.createElement("div");
+      reviewReason.style.color = "#92400e";
+      reviewReason.textContent = rep.manual_review_reason;
+      valBox.appendChild(reviewReason);
+    }
 
     const links = [];
     if (row.edit_url) {
@@ -399,7 +416,7 @@
 
     submitBtn.disabled = true;
     submitBtn.textContent = "Processing Automatically...";
-    highlightStages(["Uploading", "Analyzing", "Detecting Text"], true);
+    highlightStages(["Uploaded", "OCR Processing"], true);
 
     const fd = new FormData(form);
     fd.append("ajax", "1");
@@ -412,13 +429,14 @@
       });
       const data = await resp.json();
       if (!resp.ok || !data.ok) {
-        highlightStages(["Uploading"], false);
-        stageNote.textContent = "Failed";
+        highlightStages(["Processing Failed"], false);
+        stageNote.textContent = "Processing Failed";
         errorCard.style.display = "block";
         errorCard.textContent = data.error || "Upload failed.";
       } else {
-        const stages = (data.processing_report && data.processing_report.stages) || ["Uploading", "Analyzing", "Preparing Layers", "Ready for Review"];
+        const stages = (data.processing_report && data.processing_report.stages) || ["Uploaded", "Editable Layers Generated", "Ready to Edit"];
         highlightStages(stages, false);
+        stageNote.textContent = (data.processing_report && data.processing_report.processing_status) || "Ready to Edit";
         renderReview(data);
         form.reset();
         fileChip.style.display = "none";
@@ -426,6 +444,8 @@
         userOverrodeCategory = false;
       }
     } catch (err) {
+      highlightStages(["Processing Failed"], false);
+      stageNote.textContent = "Processing Failed";
       errorCard.style.display = "block";
       errorCard.textContent = `Network or server error: ${err}`;
     } finally {

@@ -3,6 +3,7 @@ import io
 import json
 import os
 import re
+from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
@@ -1827,11 +1828,14 @@ class EditableTemplateAndOCRTests(TestCase):
                 self.assertEqual(r_up.status_code, 200)
                 tpl = InvitationTemplate.objects.get(title="Flattened Wedding Card")
                 self.assertEqual(tpl.category.slug, "wedding")
-                self.assertEqual(tpl.get_template_mode(), "flattened")
-                self.assertTrue(tpl.is_flattened_template())
+                self.assertEqual(tpl.get_template_mode(), "editable")
+                self.assertFalse(tpl.is_flattened_template())
                 objs = tpl.canvas_json.get("objects", [])
-                self.assertEqual(len(objs), 1)
-                self.assertTrue(objs[0].get("isFlattenedOriginal"))
+                self.assertGreater(len(objs), 1)
+                self.assertTrue(any(o.get("isFlattenedOriginal") for o in objs))
+                self.assertTrue(any(o.get("type") == "textbox" for o in objs))
+                if tpl.default_data.get("ocr_available"):
+                    self.assertTrue(any(o.get("isTextCoverPatch") for o in objs))
 
                 # 2. OCR detect API finds text regions on flattened image
                 r_ocr = self.client.post(
@@ -1995,6 +1999,66 @@ class UniversalAutomaticTemplateSystemTests(TestCase):
                 "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
             },
         )
+
+    def test_tesseract_tsv_output_is_grouped_into_editable_text_regions(self):
+        from .ocr_service import _run_tesseract_ocr_on_path
+
+        tsv = (
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+            "5\t1\t1\t1\t1\t1\t20\t30\t45\t14\t92.0\tWedding\n"
+            "5\t1\t1\t1\t1\t2\t70\t30\t55\t14\t91.0\tInvitation\n"
+        )
+        fake_result = type("ProcessResult", (), {"returncode": 0, "stdout": tsv, "stderr": ""})()
+        with patch("studio.ocr_service.shutil.which", return_value="tesseract.exe"), patch(
+            "studio.ocr_service.subprocess.run", return_value=fake_result
+        ):
+            result = _run_tesseract_ocr_on_path("card.png")
+
+        self.assertTrue(result["ocr_available"])
+        self.assertEqual(len(result["regions"]), 1)
+        self.assertEqual(result["regions"][0]["text"], "Wedding Invitation")
+        self.assertEqual(result["regions"][0]["x"], 20)
+        self.assertEqual(result["regions"][0]["width"], 105)
+
+    def test_unavailable_ocr_is_reported_as_manual_review_not_ready(self):
+        image_bytes = self._render_card_bytes(fmt="PNG", lines=[])
+        fake_ocr = {
+            "ocr_available": False,
+            "regions": [],
+            "error": "OCR engine unavailable",
+        }
+        with tempfile.TemporaryDirectory() as tmp_media, self._override_media_ctx(tmp_media):
+            admin_user = get_user_model().objects.create_superuser(
+                "review_admin", "review@inviteora.test", "AdminPass123!"
+            )
+            self.client.force_login(admin_user)
+            with patch("studio.template_services.detect_image_text_regions", return_value=fake_ocr), patch(
+                "studio.template_builder.detect_visual_regions",
+                return_value={"visual_regions": [], "canvas_width": 600, "canvas_height": 840},
+            ):
+                response = self.client.post(
+                    reverse("admin:admin_template_upload"),
+                    data={
+                        "title": "OCR Review Needed",
+                        "category": "auto",
+                        "status": "published",
+                        "template_file": SimpleUploadedFile(
+                            "ocr_review_needed.png", image_bytes, content_type="image/png"
+                        ),
+                    },
+                    HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                )
+
+        self.assertEqual(response.status_code, 200)
+        report = response.json()["processing_report"]
+        self.assertEqual(report["processing_status"], "Manual Review Required")
+        self.assertTrue(report["manual_review_required"])
+        self.assertEqual(report["ocr_error"], "OCR engine unavailable")
+        template = InvitationTemplate.objects.get(title="OCR Review Needed")
+        self.assertTrue(any(
+            str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
+            for obj in template.canvas_json["objects"]
+        ))
 
     def test_universal_upload_wedding_jpg_birthday_jpg_engagement_png_svg_and_review(self):
         with tempfile.TemporaryDirectory() as tmp_media, self._override_media_ctx(tmp_media):
@@ -2205,6 +2269,228 @@ class UniversalAutomaticTemplateSystemTests(TestCase):
             self.assertEqual(r_open.status_code, 200)
             self.assertContains(r_open, "Rohan Turns 11!")
             self.assertContains(r_open, "#fef3c7")
+
+    def test_admin_raster_uploads_create_independent_layers_and_save_reopen(self):
+        from .models import DesignPage
+
+        uploads = [
+            (
+                "Wedding",
+                "wedding_invitation_test.jpg",
+                "JPEG",
+                "#faf3e6",
+                [
+                    ("WEDDING INVITATION", 190, 28, "#854d0e"),
+                    ("Aarav & Meera", 320, 38, "#581c1c"),
+                    ("18 December 2026", 450, 24, "#49382f"),
+                ],
+            ),
+            (
+                "Engagement",
+                "engagement_invitation_test.png",
+                "PNG",
+                "#fdf2f8",
+                [
+                    ("ENGAGEMENT INVITATION", 190, 26, "#9d174d"),
+                    ("Riya & Karan", 320, 38, "#831843"),
+                    ("Sunday 6 December", 450, 24, "#500724"),
+                ],
+            ),
+            (
+                "Save The Date",
+                "save_the_date_test.jpg",
+                "JPEG",
+                "#f0f9ff",
+                [
+                    ("SAVE THE DATE", 200, 30, "#075985"),
+                    ("Nisha & Dev", 330, 38, "#0c4a6e"),
+                    ("Coming 14 February 2027", 460, 24, "#164e63"),
+                ],
+            ),
+        ]
+
+        with tempfile.TemporaryDirectory() as tmp_media, self._override_media_ctx(tmp_media):
+            admin_user = get_user_model().objects.create_superuser(
+                "layered_admin", "layered@inviteora.test", "AdminPass123!"
+            )
+            self.client.force_login(admin_user)
+
+            for title, filename, image_format, background, lines in uploads:
+                original_bytes = self._render_card_bytes(
+                    fmt=image_format,
+                    bg=background,
+                    lines=lines,
+                    draw_decor=True,
+                )
+                upload_data = {
+                    "title": title,
+                    "category": "auto",
+                    "status": "published",
+                }
+                image_upload = SimpleUploadedFile(
+                    filename,
+                    original_bytes,
+                    content_type="image/jpeg" if image_format == "JPEG" else "image/png",
+                )
+                if title == "Engagement":
+                    upload_data["template_file"] = SimpleUploadedFile(
+                        "flattened_canvas.json",
+                        json.dumps({
+                            "version": "5.3.0",
+                            "width": 600,
+                            "height": 840,
+                            "objects": [{
+                                "type": "image",
+                                "version": "5.3.0",
+                                "left": 300,
+                                "top": 420,
+                                "width": 600,
+                                "height": 840,
+                                "scaleX": 1,
+                                "scaleY": 1,
+                                "src": "/media/source_invitation.png",
+                                "isBackgroundArt": True,
+                            }],
+                        }).encode("utf-8"),
+                        content_type="application/json",
+                    )
+                    upload_data["template_files"] = [image_upload]
+                else:
+                    upload_data["template_file"] = image_upload
+                response = self.client.post(
+                    reverse("admin:admin_template_upload"),
+                    data=upload_data,
+                    HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                )
+                self.assertEqual(response.status_code, 200)
+                payload = response.json()
+                self.assertTrue(payload["ok"], payload)
+                template = InvitationTemplate.objects.get(pk=payload["result_row"]["id"])
+                report = payload["processing_report"]
+                objects = template.canvas_json.get("objects", [])
+                text_layers = [
+                    obj for obj in objects
+                    if str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
+                ]
+
+                self.assertGreater(len(objects), 1)
+                self.assertTrue(template.has_valid_design_json())
+                self.assertTrue(text_layers)
+                self.assertEqual(report["processing_status"], template.default_data["processing_report"]["processing_status"])
+                self.assertIn(
+                    report["processing_status"],
+                    {"Ready to Edit", "Manual Review Required"},
+                )
+                self.assertTrue(report["ocr_available"], report["ocr_error"])
+                self.assertGreaterEqual(report["detected_text_count"], 1)
+                self.assertEqual(report["processing_mode"], "auto_ocr_reconstructed")
+                text_ids = [
+                    obj.get("ocrRegionId")
+                    for obj in text_layers
+                    if obj.get("ocrRegionId")
+                ]
+                patch_ids = [
+                    obj.get("ocrRegionId")
+                    for obj in objects
+                    if obj.get("isTextCoverPatch") and obj.get("ocrRegionId")
+                ]
+                self.assertEqual(len(text_ids), report["detected_text_count"])
+                self.assertEqual(len(text_ids), len(set(text_ids)))
+                self.assertCountEqual(text_ids, patch_ids)
+                for region_id in text_ids:
+                    self.assertEqual(
+                        sum(obj.get("ocrRegionId") == region_id for obj in text_layers),
+                        1,
+                    )
+
+                with template.preview_image.open("rb") as saved_original:
+                    self.assertEqual(saved_original.read(), original_bytes)
+
+                api_response = self.client.get(
+                    reverse("api_template_detail", kwargs={"slug": template.slug}),
+                    {"template_id": template.id},
+                )
+                self.assertEqual(api_response.status_code, 200)
+                api_template = api_response.json()["template"]
+                self.assertEqual(
+                    len(api_template["canvas_json"]["objects"]),
+                    len(objects),
+                )
+
+                editor_response = self.client.get(
+                    f"{reverse('editor', kwargs={'slug': template.slug})}?template_id={template.id}"
+                )
+                self.assertEqual(editor_response.status_code, 200)
+
+                edited_canvas = json.loads(json.dumps(template.canvas_json))
+                edited_text = next(
+                    obj for obj in edited_canvas["objects"]
+                    if str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
+                )
+                edited_text["text"] = f"Independently Edited {title}"
+                save_response = self.client.post(
+                    reverse("api_design_save"),
+                    data=json.dumps({
+                        "title": f"Saved {title} Layers",
+                        "width": template.canvas_width,
+                        "height": template.canvas_height,
+                        "legacy_template_slug": template.slug,
+                        "pages": [{
+                            "page_number": 1,
+                            "name": "Page 1",
+                            "background_color": edited_canvas.get("background", "#ffffff"),
+                            "canvas_json": edited_canvas,
+                        }],
+                    }),
+                    content_type="application/json",
+                )
+                self.assertEqual(save_response.status_code, 200)
+                design_id = save_response.json()["design_id"]
+                saved_page = DesignPage.objects.get(design_id=design_id, page_number=1)
+                saved_objects = saved_page.canvas_json["objects"]
+                self.assertEqual(len(saved_objects), len(objects))
+                self.assertTrue(any(obj.get("text") == f"Independently Edited {title}" for obj in saved_objects))
+
+                reopen_response = self.client.get(
+                    reverse("studio_edit_design", kwargs={"pk": design_id})
+                )
+                self.assertEqual(reopen_response.status_code, 200)
+                self.assertContains(reopen_response, f"Independently Edited {title}")
+
+                template.refresh_from_db()
+                self.assertNotEqual(
+                    next(
+                        obj.get("text") for obj in template.canvas_json["objects"]
+                        if str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
+                    ),
+                    f"Independently Edited {title}",
+                )
+
+                if title == "Save The Date":
+                    from .template_builder import reprocess_template_design_json
+
+                    background = next(
+                        obj for obj in template.canvas_json["objects"]
+                        if obj.get("isFlattenedOriginal")
+                    )
+                    template.canvas_json = {
+                        "version": "5.3.0",
+                        "width": template.canvas_width,
+                        "height": template.canvas_height,
+                        "objects": [background],
+                    }
+                    template.save(update_fields=["canvas_json"])
+                    recovery_mode = reprocess_template_design_json(template)
+                    template.save()
+                    template.refresh_from_db()
+                    self.assertNotEqual(recovery_mode, "deduplicated")
+                    self.assertGreater(len(template.canvas_json["objects"]), 1)
+                    self.assertTrue(any(
+                        str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
+                        for obj in template.canvas_json["objects"]
+                    ))
+                    with template.preview_image.open("rb") as saved_original:
+                        self.assertEqual(saved_original.read(), original_bytes)
 
 
 class AdminListDetailAndSaveRedirectTests(TestCase):

@@ -446,6 +446,20 @@ class InvitationTemplateAdmin(admin.ModelAdmin):
         defs = obj.default_data if isinstance(obj.default_data, dict) else {}
         rep = defs.get("processing_report") if isinstance(defs.get("processing_report"), dict) else {}
         val = rep.get("validation") if isinstance(rep.get("validation"), dict) else {}
+        status_map = {
+            "Ready to Edit": ("Ready to Edit", "#dcfce7", "#166534"),
+            "Manual Review Required": ("Manual Review Required", "#fef3c7", "#92400e"),
+            "Processing Failed": ("Processing Failed", "#fee2e2", "#991b1b"),
+        }
+        reported_status = rep.get("processing_status")
+        if reported_status in status_map:
+            lbl, bg, fg = status_map[reported_status]
+            return format_html(
+                '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:{};color:{};">{}</span>',
+                bg,
+                fg,
+                lbl,
+            )
         if val and not val.get("passed", True):
             return format_html(
                 '<span style="display:inline-block;padding:2px 8px;border-radius:999px;font-size:11px;font-weight:700;background:#fee2e2;color:#991b1b;">Needs Fix</span>'

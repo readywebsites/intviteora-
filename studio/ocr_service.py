@@ -1,9 +1,11 @@
 import base64
+import csv
 import hashlib
 import io
 import json
 import os
 import re
+import shutil
 import statistics
 import subprocess
 import tempfile
@@ -280,9 +282,74 @@ def _run_winrt_ocr_on_path(image_path):
         return {"ocr_available": False, "regions": [], "error": f"OCR parse failed: {exc}"}
 
 
+def _run_tesseract_ocr_on_path(image_path):
+    executable = shutil.which(os.environ.get("INVITEORA_TESSERACT_CMD", "tesseract"))
+    if not executable:
+        return {"ocr_available": False, "regions": [], "error": "Tesseract OCR is not installed or not on PATH."}
+
+    try:
+        proc = subprocess.run(
+            [
+                executable,
+                image_path,
+                "stdout",
+                "-l",
+                os.environ.get("INVITEORA_TESSERACT_LANG", "eng"),
+                "tsv",
+            ],
+            capture_output=True,
+            text=True,
+            timeout=45,
+            check=False,
+        )
+    except Exception as exc:
+        return {"ocr_available": False, "regions": [], "error": f"Tesseract OCR failed: {exc}"}
+
+    if proc.returncode != 0:
+        return {
+            "ocr_available": False,
+            "regions": [],
+            "error": (proc.stderr or "Tesseract OCR returned an error.").strip()[:300],
+        }
+
+    lines = {}
+    try:
+        for row in csv.DictReader((proc.stdout or "").splitlines(), delimiter="\t"):
+            text = str(row.get("text") or "").strip()
+            confidence = float(row.get("conf") or -1)
+            if not text or confidence < 0:
+                continue
+            key = tuple(row.get(name, "") for name in ("page_num", "block_num", "par_num", "line_num"))
+            left = int(row.get("left") or 0)
+            top = int(row.get("top") or 0)
+            right = left + int(row.get("width") or 0)
+            bottom = top + int(row.get("height") or 0)
+            line = lines.setdefault(key, {"words": [], "left": left, "top": top, "right": right, "bottom": bottom})
+            line["words"].append(text)
+            line["left"] = min(line["left"], left)
+            line["top"] = min(line["top"], top)
+            line["right"] = max(line["right"], right)
+            line["bottom"] = max(line["bottom"], bottom)
+    except (TypeError, ValueError, csv.Error) as exc:
+        return {"ocr_available": False, "regions": [], "error": f"Tesseract OCR output could not be parsed: {exc}"}
+
+    regions = [
+        {
+            "text": " ".join(line["words"]),
+            "x": line["left"],
+            "y": line["top"],
+            "width": max(1, line["right"] - line["left"]),
+            "height": max(1, line["bottom"] - line["top"]),
+        }
+        for line in lines.values()
+        if line["words"]
+    ]
+    return {"ocr_available": True, "regions": regions, "engine": "tesseract"}
+
+
 def detect_image_text_regions(image_source, target_width=None, target_height=None, category_slug=""):
     """
-    Detect text regions on a flattened JPG/PNG image using native Windows OCR when available,
+    Detect text regions on a flattened JPG/PNG image using native Windows OCR or Tesseract,
     sampling local background & foreground colors and scaling coordinates to target canvas size.
     """
     rgb_img = _open_rgb_image(image_source)
@@ -307,7 +374,18 @@ def detect_image_text_regions(image_source, target_width=None, target_height=Non
             rgb_img.save(tmp_path, format="PNG")
             ocr_path = tmp_path
 
-        raw_ocr = _run_winrt_ocr_on_path(ocr_path)
+        if os.name == "nt":
+            raw_ocr = _run_winrt_ocr_on_path(ocr_path)
+            if not raw_ocr.get("ocr_available") or not raw_ocr.get("regions"):
+                fallback_ocr = _run_tesseract_ocr_on_path(ocr_path)
+                if fallback_ocr.get("ocr_available") and fallback_ocr.get("regions"):
+                    raw_ocr = fallback_ocr
+                elif not raw_ocr.get("ocr_available"):
+                    winrt_error = str(raw_ocr.get("error") or "").strip()
+                    tesseract_error = str(fallback_ocr.get("error") or "").strip()
+                    raw_ocr["error"] = "; ".join(filter(None, (winrt_error, tesseract_error)))
+        else:
+            raw_ocr = _run_tesseract_ocr_on_path(ocr_path)
     finally:
         if tmp_path and os.path.exists(tmp_path):
             try:
@@ -384,6 +462,7 @@ def detect_image_text_regions(image_source, target_width=None, target_height=Non
         "regions": regions,
         "disclaimer": OCR_DISCLAIMER,
         "error": raw_ocr.get("error", "") if not raw_ocr.get("ocr_available") else "",
+        "engine": raw_ocr.get("engine", "winrt" if os.name == "nt" else ""),
     }
 
 

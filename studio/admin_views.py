@@ -112,7 +112,9 @@ def _serialize_admin_template_row(obj, kind):
         else:
             editable_status = "Incomplete"
         val = proc_rep.get("validation") if isinstance(proc_rep.get("validation"), dict) else {}
-        if val and not val.get("passed", True):
+        if proc_rep.get("processing_status"):
+            processing_status = str(proc_rep.get("processing_status"))
+        elif val and not val.get("passed", True):
             processing_status = "Needs Fix"
         else:
             pmode_labels = {
@@ -451,16 +453,35 @@ def admin_template_quick_review(request, pk):
             tpl.is_active = bool(requested_active)
 
     if isinstance(defs.get("processing_report"), dict):
-        defs["processing_report"]["validation"] = validation
-        defs["processing_report"]["category_slug"] = tpl.category.slug if tpl.category else "other"
-        defs["processing_report"]["category_name"] = tpl.category.name if tpl.category else "Other"
-        defs["processing_report"]["needs_review_count"] = len([
+        processing_report = defs["processing_report"]
+        processing_report["validation"] = validation
+        processing_report["category_slug"] = tpl.category.slug if tpl.category else "other"
+        processing_report["category_name"] = tpl.category.name if tpl.category else "Other"
+        processing_report["needs_review_count"] = len([
             o for o in ((tpl.canvas_json or {}).get("objects") or [])
             if isinstance(o, dict) and o.get("needsReview")
         ])
-        defs["processing_report"]["stages"] = list(dict.fromkeys([
-            *(defs["processing_report"].get("stages") or []),
-            "Published" if tpl.is_active else "Ready for Review",
+        processing_status = (
+            "Processing Failed" if not validation["passed"]
+            else (
+                "Ready to Edit"
+                if tpl.is_active or not processing_report.get("manual_review_required")
+                else "Manual Review Required"
+            )
+        )
+        processing_report["processing_status"] = processing_status
+        processing_report["manual_review_required"] = processing_status == "Manual Review Required"
+        processing_report["manual_review_reason"] = (
+            "" if processing_status == "Ready to Edit"
+            else (
+                "Fix validation errors before publishing."
+                if processing_status == "Processing Failed"
+                else processing_report.get("manual_review_reason") or "Review this draft in the Builder."
+            )
+        )
+        processing_report["stages"] = list(dict.fromkeys([
+            *(processing_report.get("stages") or []),
+            processing_status,
         ]))
     tpl.default_data = defs
     tpl.save()
@@ -534,6 +555,9 @@ def admin_template_bulk_upload(request):
                         "category": res.category.name,
                         "template_type": res.template_type.title(),
                         "status": res.status.title(),
+                        "processing_status": rep.get("processing_status", res.status.title()),
+                        "manual_review_required": rep.get("manual_review_required", False),
+                        "manual_review_reason": rep.get("manual_review_reason", ""),
                         "reason": res.detection.reason,
                         "processing_mode": rep.get("processing_mode", ""),
                         "detected_text_count": rep.get("detected_text_count", 0),
@@ -608,6 +632,9 @@ def admin_template_bulk_upload_item(request):
             "category_slug": res.category.slug,
             "template_type": res.template_type.title(),
             "status": res.status.title(),
+            "processing_status": rep.get("processing_status", res.status.title()),
+            "manual_review_required": rep.get("manual_review_required", False),
+            "manual_review_reason": rep.get("manual_review_reason", ""),
             "reason": res.detection.reason,
             "thumbnail_url": row["thumbnail_url"],
             "edit_url": row["edit_url"],

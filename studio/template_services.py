@@ -34,13 +34,12 @@ from .models import (
 from .ocr_service import (
     _infer_universal_region_role,
     detect_image_text_regions,
-    detect_visual_regions,
 )
 from .template_builder import (
-    build_auto_converted_design_json,
     build_editable_design_json_for_template,
-    build_flattened_design_json_for_template,
+    build_raster_template_design_json,
     deduplicate_canvas_objects,
+    is_single_image_canvas,
     parse_svg_to_editable_design_json,
     validate_template_composition,
 )
@@ -641,7 +640,6 @@ def create_uploaded_template(
                 raise DuplicateTemplateError(dup)
 
     # Pre-scan image/SVG text content so automatic category detection works even on generic filenames
-    mode_choice = str(template_mode or "auto").strip().lower()
     pre_ocr_res = None
     pre_cw, pre_ch = 500, 700
     pre_ocr_hint = ""
@@ -653,7 +651,7 @@ def create_uploaded_template(
                 pre_ocr_hint = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", raw_svg_str)).strip()[:1200]
             except Exception:
                 pre_ocr_hint = ""
-        elif p_ext_early in {".png", ".jpg", ".jpeg", ".webp"} and mode_choice != "flattened":
+        elif p_ext_early in {".png", ".jpg", ".jpeg", ".webp"}:
             try:
                 with Image.open(io.BytesIO(primary_bytes)) as im_probe:
                     im_probe = ImageOps.exif_transpose(im_probe)
@@ -662,8 +660,12 @@ def create_uploaded_template(
                 pre_ch = max(120, min(4000, int(eh or 700)))
                 pre_ocr_res = detect_image_text_regions(primary_bytes, target_width=pre_cw, target_height=pre_ch)
                 pre_ocr_hint = " ".join(r.get("text", "") for r in (pre_ocr_res.get("regions") or []) if r.get("text")).strip()
-            except Exception:
-                pre_ocr_res = None
+            except Exception as exc:
+                pre_ocr_res = {
+                    "ocr_available": False,
+                    "regions": [],
+                    "error": f"OCR pre-scan failed: {exc}",
+                }
 
     all_filenames = [getattr(f, "name", "") for f in [template_video, preview_image, *extra_files] if f]
     cat_metadata = dict(parsed_json) if isinstance(parsed_json, dict) else {}
@@ -1076,14 +1078,24 @@ def create_uploaded_template(
     detected_visual_count = 0
     detected_text_count = 0
     review_items = []
-    stages_completed = ["Uploading", "Analyzing"]
+    manual_review_required = False
+    ocr_available = None
+    ocr_error = ""
+    stages_completed = ["Uploaded"]
 
     def _asset_saver(fname, raw_b):
         return _save_support_asset(slug, fname, raw_b, prefix="templates/assets")
 
-    if not tpl.has_editable_design_json():
+    raster_exts = {".png", ".jpg", ".jpeg", ".webp"}
+    raster_upload = bool(preview_bytes and p_ext_final in raster_exts)
+    single_image_json = is_single_image_canvas(tpl.canvas_json)
+    needs_layer_conversion = (
+        not tpl.has_editable_design_json()
+        or (raster_upload and single_image_json)
+    )
+    if needs_layer_conversion:
         if p_ext_final == ".svg" and preview_bytes:
-            stages_completed.extend(["Detecting Text", "Preparing Layers"])
+            stages_completed.append("Editable Layers Generated")
             svg_json, svg_texts = parse_svg_to_editable_design_json(
                 preview_bytes, _asset_saver, default_bg=preset["theme_color"]
             )
@@ -1101,85 +1113,63 @@ def create_uploaded_template(
             detected_visual_count = 1
             processing_mode = "svg_editable"
             tpl.save()
-        elif mode_choice == "flattened":
-            stages_completed.extend(["Detecting Text", "Preparing Layers"])
-            reconstructed_json, copy_defaults = build_flattened_design_json_for_template(tpl, run_ocr=True)
-            tpl.canvas_json = reconstructed_json
-            tpl.canvas_width = reconstructed_json.get("width", tpl.canvas_width)
-            tpl.canvas_height = reconstructed_json.get("height", tpl.canvas_height)
-            for k, v in copy_defaults.items():
-                if k in {"template_mode", "original_flattened_url", "ocr_regions"}:
-                    tpl.default_data[k] = v
-                else:
-                    tpl.default_data.setdefault(k, v)
-            detected_text_count = len(copy_defaults.get("ocr_regions") or [])
-            processing_mode = "preserved_flattened"
-            tpl.save()
         else:
-            # Universal Auto/Editable Mode: check OCR + Visual Region extraction first on raster uploads
-            ocr_regions_list = (pre_ocr_res or {}).get("regions") or []
-            if mode_choice in {"auto", "editable"} and preview_bytes and (ocr_regions_list or p_ext_final in {".png", ".jpg", ".jpeg", ".webp"}):
-                stages_completed.append("Detecting Text")
-                vis_res = None
-                try:
-                    if ocr_regions_list:
-                        stages_completed.append("Detecting Images")
-                        vis_res = detect_visual_regions(
-                            preview_bytes,
-                            ocr_regions=ocr_regions_list,
-                            canvas_w=cw,
-                            canvas_h=ch,
-                        )
-                except Exception:
-                    vis_res = None
-
-                vis_regions_list = (vis_res or {}).get("visual_regions") or []
-                if ocr_regions_list or vis_regions_list:
-                    stages_completed.extend(["Preparing Layers", "Reconstructing Background"])
-                    img_url_for_conv = tpl.preview_image.url if tpl.preview_image else ""
-                    conv_json, copy_defaults = build_auto_converted_design_json(
-                        tpl,
+            if raster_upload:
+                stages_completed.append("OCR Processing")
+                if pre_ocr_res is None:
+                    pre_ocr_res = detect_image_text_regions(
                         preview_bytes,
-                        img_url_for_conv,
-                        img_w,
-                        img_h,
-                        pre_ocr_res or {"regions": []},
-                        vis_res or {"visual_regions": []},
-                        _asset_saver,
+                        target_width=cw,
+                        target_height=ch,
+                        category_slug=chosen_cat.slug,
                     )
-                    tpl.canvas_json = conv_json
-                    tpl.canvas_width = conv_json.get("width", tpl.canvas_width)
-                    tpl.canvas_height = conv_json.get("height", tpl.canvas_height)
-                    for k, v in copy_defaults.items():
-                        tpl.default_data[k] = v
-                    detected_text_count = len(ocr_regions_list)
-                    detected_visual_count = len(copy_defaults.get("visual_regions") or [])
-                    review_items = list(copy_defaults.get("review_items") or [])
-                    processing_mode = "auto_ocr_reconstructed"
-                    tpl.save()
+                else:
+                    for region in pre_ocr_res.get("regions") or []:
+                        cy_ratio = (float(region.get("y") or 0) + float(region.get("height") or 0) / 2.0) / max(1.0, float(ch))
+                        region["role"] = _infer_universal_region_role(
+                            region.get("text", ""), cy_ratio, category_slug=chosen_cat.slug
+                        )
 
-            if not tpl.has_editable_design_json():
-                # Clean background / border upload with 0 detected text -> build category-specific editable layers
-                stages_completed.append("Preparing Layers")
+                ocr_regions_list = (pre_ocr_res or {}).get("regions") or []
+                img_url_for_conv = tpl.preview_image.url if tpl.preview_image else ""
+                conv_json, copy_defaults = build_raster_template_design_json(
+                    tpl,
+                    preview_bytes,
+                    img_url_for_conv,
+                    img_w,
+                    img_h,
+                    _asset_saver,
+                    ocr_res=pre_ocr_res,
+                )
+                tpl.canvas_json = conv_json
+                tpl.canvas_width = conv_json.get("width", tpl.canvas_width)
+                tpl.canvas_height = conv_json.get("height", tpl.canvas_height)
+                tpl.default_data.update(copy_defaults)
+                processing_mode = copy_defaults.get("processing_mode", "category_layered")
+                detected_text_count = int(copy_defaults.get("detected_text_count") or 0)
+                detected_visual_count = int(copy_defaults.get("detected_visual_count") or 0)
+                review_items = list(copy_defaults.get("review_items") or [])
+                manual_review_required = bool(copy_defaults.get("manual_review_required"))
+                ocr_available = bool(copy_defaults.get("ocr_available"))
+                ocr_error = str(copy_defaults.get("ocr_error") or "")
+                if ocr_regions_list or detected_visual_count:
+                    stages_completed.append("Background Reconstruction")
+                stages_completed.append("Editable Layers Generated")
+                tpl.save()
+            elif not tpl.has_editable_design_json():
                 reconstructed_json, copy_defaults = build_editable_design_json_for_template(
                     tpl, include_photo_frame=False
                 )
                 tpl.canvas_json = reconstructed_json
                 tpl.canvas_width = reconstructed_json.get("width", tpl.canvas_width)
                 tpl.canvas_height = reconstructed_json.get("height", tpl.canvas_height)
-                for k, v in copy_defaults.items():
-                    if k in {"template_mode", "original_flattened_url", "ocr_regions"}:
-                        tpl.default_data[k] = v
-                    else:
-                        tpl.default_data.setdefault(k, v)
-                detected_text_count = len([
-                    o for o in (reconstructed_json.get("objects") or [])
-                    if isinstance(o, dict) and o.get("type") in {"textbox", "i-text", "text"}
-                ])
+                tpl.default_data.update(copy_defaults)
                 processing_mode = "category_layered"
+                detected_text_count = 0
+                stages_completed.append("Editable Layers Generated")
                 tpl.save()
     else:
-        stages_completed.append("Preparing Layers")
+        stages_completed.append("Editable Layers Generated")
         if isinstance(tpl.canvas_json, dict) and isinstance(tpl.canvas_json.get("objects"), list):
             tpl.canvas_json["objects"] = deduplicate_canvas_objects(tpl.canvas_json["objects"])
         tpl.default_data.setdefault("template_mode", "editable")
@@ -1199,7 +1189,13 @@ def create_uploaded_template(
     aspect_h = max(1, int(tpl.canvas_height or ch))
     ratio_val = round(aspect_w / aspect_h, 3)
 
-    stages_completed.append("Published" if tpl.is_active else "Ready for Review")
+    if not validation["passed"]:
+        processing_status = "Processing Failed"
+    elif manual_review_required:
+        processing_status = "Manual Review Required"
+    else:
+        processing_status = "Ready to Edit"
+    stages_completed.append(processing_status)
 
     processing_report = {
         "file_type": (p_ext_final.lstrip(".") or ("json" if parsed_json else "image")),
@@ -1212,7 +1208,12 @@ def create_uploaded_template(
         "category_reason": detection.reason,
         "detected_text_count": detected_text_count,
         "detected_visual_count": detected_visual_count,
-        "needs_review_count": len(review_items),
+        "editable_text_layer_count": validation["metrics"].get("text_layers", 0),
+        "needs_review_count": max(len(review_items), int(manual_review_required)),
+        "manual_review_required": manual_review_required,
+        "processing_status": processing_status,
+        "ocr_available": ocr_available,
+        "ocr_error": ocr_error,
         "review_items": review_items,
         "validation": validation,
         "stages": stages_completed,

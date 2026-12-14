@@ -110,7 +110,7 @@
           <td>{{ item.category|default:"—" }}</td>
           <td>
             {% if item.ok %}
-              <span class="inv-pill inv-pill-published">Saved ({{ item.template_type }} &middot; {{ item.status }}{% if item.detected_text_count %} &middot; {{ item.detected_text_count }} text{% endif %})</span>
+              <span class="inv-pill {% if item.processing_status == 'Ready to Edit' or item.processing_status == 'Ready (Video)' %}inv-pill-published{% else %}inv-pill-draft{% endif %}" title="{{ item.manual_review_reason|default:'' }}">Saved ({{ item.template_type }} &middot; {{ item.processing_status }}{% if item.detected_text_count %} &middot; {{ item.detected_text_count }} OCR text{% endif %})</span>
               {% if item.builder_url %}<a class="inv-btn inv-btn-sm inv-btn-gold" href="{{ item.builder_url }}" style="margin-left:6px;">Layers</a>{% endif %}
               <a class="inv-btn inv-btn-sm" href="{{ item.edit_url }}" style="margin-left:6px;">Edit</a>
             {% else %}
@@ -218,9 +218,13 @@
         if (resp.ok && data.ok) {
           okCount++;
           const rep = data.processing_report || {};
-          const textCnt = rep.detected_text_count ? ` &middot; ${rep.detected_text_count} text` : "";
+          const textCnt = rep.detected_text_count ? ` &middot; ${rep.detected_text_count} OCR text` : "";
           const builderBtn = data.builder_url ? ` <a href="${data.builder_url}" style="font-size:11px;margin-left:4px;">Layers</a>` : "";
-          it.statusEl.innerHTML = `<span class="inv-pill inv-pill-published">Saved &rarr; ${data.category} (${data.status}${textCnt})</span>${builderBtn} <a href="${data.edit_url}" style="font-size:11px;margin-left:4px;">Edit</a>`;
+          const processingStatus = data.processing_status || rep.processing_status || data.status;
+          const pillClass = processingStatus === "Ready to Edit" || processingStatus === "Ready (Video)"
+            ? "inv-pill-published"
+            : "inv-pill-draft";
+          it.statusEl.innerHTML = `<span class="inv-pill ${pillClass}">Saved &rarr; ${data.category} (${processingStatus}${textCnt})</span>${builderBtn} <a href="${data.edit_url}" style="font-size:11px;margin-left:4px;">Edit</a>`;
         } else {
           failCount++;
           it.statusEl.innerHTML = `<span class="inv-pill inv-pill-draft">Failed: ${data.error || "Upload error"}</span>`;
