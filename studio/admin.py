@@ -56,11 +56,8 @@ from .models import (
     VideoScene,
     VideoTemplate,
 )
-from .ocr_service import detect_image_text_regions, detect_visual_regions
 from .video_renderer import render_video_template_preview
 from .template_builder import (
-    build_auto_converted_design_json,
-    build_editable_design_json_for_template,
     build_flattened_design_json_for_template,
     reprocess_template_design_json,
     validate_template_composition,
@@ -719,57 +716,19 @@ class InvitationTemplateAdmin(admin.ModelAdmin):
         super().save_model(request, obj, form, change)
 
         if will_auto_build:
-            converted = False
-            if obj.preview_image:
-                try:
-                    was_closed = getattr(obj.preview_image, "closed", True)
-                    obj.preview_image.open("rb")
-                    raw_prev = obj.preview_image.read()
-                    if was_closed:
-                        obj.preview_image.close()
-                    else:
-                        obj.preview_image.seek(0)
-                    with Image.open(io.BytesIO(raw_prev)) as im_p:
-                        im_p = ImageOps.exif_transpose(im_p)
-                        nat_w, nat_h = im_p.size
-                    cw_t = max(120, min(4000, int(nat_w or obj.canvas_width or 500)))
-                    ch_t = max(120, min(4000, int(nat_h or obj.canvas_height or 700)))
-                    cat_s = obj.category.slug if obj.category_id and obj.category else "other"
-                    ocr_res = detect_image_text_regions(raw_prev, target_width=cw_t, target_height=ch_t, category_slug=cat_s)
-                    if ocr_res.get("regions"):
-                        vis_res = detect_visual_regions(raw_prev, ocr_regions=ocr_res["regions"], canvas_w=cw_t, canvas_h=ch_t)
-
-                        def _save_adm_asset(fname, rb):
-                            rel = f"templates/assets/{obj.slug}/{fname}"
-                            if default_storage.exists(rel):
-                                default_storage.delete(rel)
-                            return default_storage.url(default_storage.save(rel, ContentFile(rb)))
-
-                        conv_json, copy_defs = build_auto_converted_design_json(
-                            obj, raw_prev, obj.preview_image.url, nat_w, nat_h, ocr_res, vis_res, _save_adm_asset
-                        )
-                        obj.canvas_json = conv_json
-                        obj.canvas_width = conv_json.get("width", cw_t)
-                        obj.canvas_height = conv_json.get("height", ch_t)
-                        defs = dict(obj.default_data) if isinstance(obj.default_data, dict) else {}
-                        defs.update(copy_defs)
-                        obj.default_data = defs
-                        converted = True
-                except Exception:
-                    converted = False
-
-            if not converted:
-                reconstructed_json, copy_defaults = build_editable_design_json_for_template(obj)
-                obj.canvas_json = reconstructed_json
-                obj.canvas_width = reconstructed_json.get("width", obj.canvas_width)
-                obj.canvas_height = reconstructed_json.get("height", obj.canvas_height)
-                if not obj.default_data:
-                    obj.default_data = copy_defaults
+            processing_mode = reprocess_template_design_json(obj, force_reocr=True)
             obj.save()
             messages.info(
                 request,
-                f"Prepared editable composition ({len((obj.canvas_json or {}).get('objects') or [])} layers) for '{obj.title}'.",
+                f"Prepared editable composition ({len((obj.canvas_json or {}).get('objects') or [])} layers) "
+                f"for '{obj.title}' using {processing_mode.replace('_', ' ')} processing.",
             )
+            if processing_mode == "category_layered" and obj.preview_image:
+                messages.warning(
+                    request,
+                    f"No OCR text layers were detected for '{obj.title}'. Editable category fields were prepared; "
+                    "use the Layer Builder to add or correct text manually.",
+                )
 
         val = validate_template_composition(obj)
         if not val["passed"]:

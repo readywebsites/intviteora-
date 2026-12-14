@@ -1367,8 +1367,15 @@ class TemplateReconstructionTests(TestCase):
                 wed_cat, _ = Category.objects.get_or_create(slug="wedding", defaults={"name": "Wedding"})
 
                 buf = io.BytesIO()
-                Image.new("RGB", (736, 1104), "#f5ebd8").save(buf, format="JPEG")
-                prev_file = SimpleUploadedFile("south_indian_wedding.jpg", buf.getvalue(), content_type="image/jpeg")
+                invitation = Image.new("RGB", (736, 1104), "#f5ebd8")
+                from PIL import ImageDraw, ImageFont
+
+                draw = ImageDraw.Draw(invitation)
+                draw.text((120, 240), "SOUTH INDIAN WEDDING", fill="#581c1c", font=ImageFont.load_default(size=34))
+                draw.text((220, 420), "Aarav and Meera", fill="#854d0e", font=ImageFont.load_default(size=30))
+                invitation.save(buf, format="JPEG")
+                image_bytes = buf.getvalue()
+                prev_file = SimpleUploadedFile("south_indian_wedding.jpg", image_bytes, content_type="image/jpeg")
 
                 resp = self.client.post(
                     reverse("admin:studio_invitationtemplate_add"),
@@ -1407,14 +1414,75 @@ class TemplateReconstructionTests(TestCase):
                 self.assertTrue(tpl.is_editor_ready())
                 self.assertEqual(tpl.canvas_width, 736)
                 self.assertEqual(tpl.canvas_height, 1104)
-                self.assertGreaterEqual(len(tpl.canvas_json.get("objects", [])), 8)
                 self.assertEqual(tpl.canvas_json["objects"][0]["type"], "image")
+                textbox_layers = [
+                    obj for obj in tpl.canvas_json["objects"]
+                    if obj.get("type") in {"textbox", "i-text", "text"}
+                ]
+                self.assertTrue(textbox_layers)
+                from .ocr_service import detect_image_text_regions
+
+                ocr_result = detect_image_text_regions(image_bytes, category_slug="wedding")
+                if ocr_result.get("ocr_available"):
+                    self.assertTrue(any(obj.get("ocrRegionId") for obj in textbox_layers))
+                    self.assertTrue(any(obj.get("isTextCoverPatch") for obj in tpl.canvas_json["objects"]))
+                else:
+                    self.assertGreaterEqual(len(tpl.canvas_json.get("objects", [])), 8)
 
                 r_api = self.client.get(reverse("api_template_detail", kwargs={"slug": tpl.slug}))
                 self.assertEqual(r_api.status_code, 200)
                 payload = r_api.json()["template"]
                 self.assertTrue(payload["has_design_json"])
-                self.assertGreaterEqual(len(payload["canvas_json"]["objects"]), 8)
+                self.assertEqual(
+                    len(payload["canvas_json"]["objects"]),
+                    len(tpl.canvas_json["objects"]),
+                )
+
+                editable_text = next(obj for obj in textbox_layers if obj.get("selectable", True))
+                editable_text["text"] = "Edited Wedding Invitation"
+                save_response = self.client.post(
+                    reverse("api_design_save"),
+                    data=json.dumps({
+                        "title": "Edited South Indian Wedding",
+                        "width": tpl.canvas_width,
+                        "height": tpl.canvas_height,
+                        "legacy_template_slug": tpl.slug,
+                        "pages": [{
+                            "page_number": 1,
+                            "name": "Page 1",
+                            "background_color": tpl.canvas_json.get("background", "#ffffff"),
+                            "canvas_json": tpl.canvas_json,
+                        }],
+                    }),
+                    content_type="application/json",
+                )
+                self.assertEqual(save_response.status_code, 200)
+                design_id = save_response.json()["design_id"]
+                design = Design.objects.get(pk=design_id)
+                saved_objects = design.pages.get(page_number=1).canvas_json["objects"]
+                self.assertTrue(any(
+                    obj.get("text") == "Edited Wedding Invitation"
+                    for obj in saved_objects
+                    if obj.get("type") in {"textbox", "i-text", "text"}
+                ))
+                reopened = self.client.get(reverse("studio_edit_design", kwargs={"pk": design_id}))
+                self.assertEqual(reopened.status_code, 200)
+                self.assertContains(reopened, "Edited Wedding Invitation")
+
+                export_image = Image.new("RGB", (120, 180), "#ffffff")
+                export_buffer = io.BytesIO()
+                export_image.save(export_buffer, format="PNG")
+                export_response = self.client.post(
+                    reverse("export_pdf"),
+                    data=json.dumps({
+                        "image_data": "data:image/png;base64," + base64.b64encode(export_buffer.getvalue()).decode("ascii"),
+                        "filename": "edited-wedding.pdf",
+                    }),
+                    content_type="application/json",
+                )
+                self.assertEqual(export_response.status_code, 200)
+                self.assertEqual(export_response["Content-Type"], "application/pdf")
+                self.assertTrue(export_response.content.startswith(b"%PDF-"))
 
 
 class SmartTemplateManagementWorkflowTests(TestCase):
