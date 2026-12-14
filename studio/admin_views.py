@@ -1,16 +1,20 @@
 import json
 import os
 import shutil
+from functools import wraps
 
 from django.conf import settings
 from django.contrib import admin, messages
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import PermissionDenied, RequestDataTooBig, TooManyFilesSent
 from django.core.paginator import Paginator
 from django.db.models import Q
-from django.http import JsonResponse
+from django.http import Http404, JsonResponse
+from django.http.multipartparser import MultiPartParserError
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils.http import url_has_allowed_host_and_scheme
+from django.views.csrf import csrf_failure as default_csrf_failure
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from .category_detector import (
@@ -40,9 +44,69 @@ from .template_services import (
 from .video_renderer import get_ffmpeg_exe
 
 
+def _is_ajax_request(request):
+    """Detect AJAX/JSON requests strictly from headers before parsing POST/multipart body."""
+    if request.headers.get("X-Requested-With") == "XMLHttpRequest":
+        return True
+    accept = (request.headers.get("Accept") or "").lower()
+    if "application/json" in accept and "text/html" not in accept:
+        return True
+    return False
+
+
 def _require_staff(request):
-    if not (request.user.is_authenticated and request.user.is_staff):
+    if not (request.user.is_authenticated and request.user.is_active and request.user.is_staff):
         raise PermissionDenied
+
+
+def admin_ajax_or_page_view(view_func):
+    """
+    Preserve Django Admin login redirects for normal browser navigation while returning
+    structured 401/403 JSON for unauthenticated or unauthorized AJAX requests.
+    """
+    standard_admin_view = admin.site.admin_view(view_func)
+
+    @wraps(view_func)
+    @never_cache
+    def _wrapped(request, *args, **kwargs):
+        if _is_ajax_request(request):
+            user = getattr(request, "user", None)
+            if not user or not user.is_authenticated:
+                return JsonResponse(
+                    {
+                        "ok": False,
+                        "code": "auth_required",
+                        "error": "Your admin session has expired or you are not signed in. Please log in and retry.",
+                        "login_url": f"{reverse('admin:login')}?next={request.path}",
+                    },
+                    status=401,
+                )
+            if not (user.is_active and user.is_staff):
+                return JsonResponse(
+                    {
+                        "ok": False,
+                        "code": "permission_denied",
+                        "error": "Staff admin permission is required to upload templates.",
+                    },
+                    status=403,
+                )
+            return view_func(request, *args, **kwargs)
+        return standard_admin_view(request, *args, **kwargs)
+
+    return _wrapped
+
+
+def admin_csrf_failure(request, reason=""):
+    """Return structured JSON 403 on CSRF errors for AJAX/API calls; preserve HTML otherwise."""
+    if _is_ajax_request(request) or request.path.startswith("/api/"):
+        msg = "Security check (CSRF) failed. Please refresh the page and try uploading again."
+        if reason:
+            msg = f"Security check (CSRF) failed ({reason}). Please refresh the page and retry."
+        return JsonResponse(
+            {"ok": False, "code": "csrf_failed", "error": msg},
+            status=403,
+        )
+    return default_csrf_failure(request, reason=reason)
 
 
 def _serialize_admin_template_row(obj, kind):
@@ -257,8 +321,11 @@ def admin_templates_hub(request):
 
 
 def admin_template_upload(request):
-    _require_staff(request)
-    ensure_supported_categories()
+    header_ajax = _is_ajax_request(request)
+    if request.method != "POST":
+        _require_staff(request)
+        ensure_supported_categories()
+
     categories = list(Category.objects.filter(is_active=True).order_by("sort_order", "name"))
     upload_result = None
     form_values = {
@@ -270,46 +337,53 @@ def admin_template_upload(request):
         "status": "published",
     }
 
-    is_ajax = request.headers.get("X-Requested-With") == "XMLHttpRequest" or request.POST.get("ajax") == "1"
-
     if request.method == "POST":
-        title = (request.POST.get("title") or "").strip()
-        template_type = (request.POST.get("template_type") or "auto").strip().lower()
-        template_mode = (request.POST.get("template_mode") or "auto").strip().lower()
-        cat_choice = (request.POST.get("category") or "auto").strip()
-        description = (request.POST.get("description") or "").strip()
-        status = (request.POST.get("status") or "published").strip().lower()
-        allow_duplicate = request.POST.get("allow_duplicate") == "1"
-
-        form_values = {
-            "title": title,
-            "template_type": template_type,
-            "template_mode": template_mode,
-            "category": cat_choice,
-            "description": description,
-            "status": status,
-        }
-
-        category_override = None
-        if cat_choice and cat_choice != "auto":
-            category_override = Category.objects.filter(pk=cat_choice, is_active=True).first()
-
-        preview_image = request.FILES.get("preview_image")
-        template_video = request.FILES.get("template_video")
-        template_files = list(request.FILES.getlist("template_files"))
-
-        # Single universal file dropzone support (routes automatically by file extension)
-        universal_file = request.FILES.get("template_file") or request.FILES.get("universal_file")
-        if universal_file:
-            u_ext = os.path.splitext(universal_file.name)[1].lower()
-            if u_ext in {".mp4", ".mov", ".webm", ".m4v", ".ogv"} and not template_video:
-                template_video = universal_file
-            elif u_ext in {".png", ".jpg", ".jpeg", ".webp", ".svg"} and not preview_image:
-                preview_image = universal_file
-            else:
-                template_files.append(universal_file)
-
+        is_ajax = header_ajax
         try:
+            _require_staff(request)
+            ensure_supported_categories()
+            is_ajax = header_ajax or request.POST.get("ajax") == "1"
+
+            title = (request.POST.get("title") or "").strip()
+            template_type = (request.POST.get("template_type") or "auto").strip().lower()
+            template_mode = (request.POST.get("template_mode") or "auto").strip().lower()
+            cat_choice = (request.POST.get("category") or "auto").strip()
+            description = (request.POST.get("description") or "").strip()
+            status = (request.POST.get("status") or "published").strip().lower()
+            allow_duplicate = request.POST.get("allow_duplicate") == "1"
+
+            form_values = {
+                "title": title,
+                "template_type": template_type,
+                "template_mode": template_mode,
+                "category": cat_choice,
+                "description": description,
+                "status": status,
+            }
+
+            category_override = None
+            if cat_choice and cat_choice != "auto":
+                if not cat_choice.isdigit():
+                    raise TemplateUploadError(f"Invalid category selection '{cat_choice}'.")
+                category_override = Category.objects.filter(pk=int(cat_choice), is_active=True).first()
+                if category_override is None:
+                    raise TemplateUploadError("Selected category does not exist or is inactive.")
+
+            preview_image = request.FILES.get("preview_image")
+            template_video = request.FILES.get("template_video")
+            template_files = list(request.FILES.getlist("template_files"))
+
+            # Single universal file dropzone support (routes automatically by file extension)
+            universal_file = request.FILES.get("template_file") or request.FILES.get("universal_file")
+            if universal_file:
+                u_ext = os.path.splitext(universal_file.name)[1].lower()
+                if u_ext in {".mp4", ".mov", ".webm", ".m4v", ".ogv"} and not template_video:
+                    template_video = universal_file
+                elif u_ext in {".png", ".jpg", ".jpeg", ".webp", ".svg"} and not preview_image:
+                    preview_image = universal_file
+                else:
+                    template_files.append(universal_file)
+
             upload_result = create_uploaded_template(
                 title=title,
                 template_type=template_type,
@@ -341,17 +415,31 @@ def admin_template_upload(request):
                 else reverse("admin:studio_invitationtemplate_change", args=[inst.pk])
             )
             return redirect(detail_url)
+        except PermissionDenied:
+            if is_ajax:
+                return JsonResponse({"ok": False, "code": "permission_denied", "error": "Staff admin permission required."}, status=403)
+            raise
         except DuplicateTemplateError as exc:
             if is_ajax:
-                return JsonResponse({"ok": False, "error": str(exc), "duplicate": True}, status=409)
+                return JsonResponse({"ok": False, "code": "duplicate_template", "error": str(exc), "duplicate": True}, status=409)
             messages.warning(request, str(exc))
         except TemplateUploadError as exc:
             if is_ajax:
-                return JsonResponse({"ok": False, "error": str(exc)}, status=400)
+                return JsonResponse({"ok": False, "code": "upload_error", "error": str(exc)}, status=400)
             messages.error(request, str(exc))
+        except RequestDataTooBig as exc:
+            err_msg = f"Uploaded payload exceeds request size limit: {exc}"
+            if is_ajax:
+                return JsonResponse({"ok": False, "code": "payload_too_large", "error": err_msg}, status=413)
+            messages.error(request, err_msg)
+        except (TooManyFilesSent, MultiPartParserError) as exc:
+            err_msg = f"Invalid multipart upload data: {exc}"
+            if is_ajax:
+                return JsonResponse({"ok": False, "code": "invalid_multipart", "error": err_msg}, status=400)
+            messages.error(request, err_msg)
         except Exception as exc:
             if is_ajax:
-                return JsonResponse({"ok": False, "error": f"Upload failed: {exc}"}, status=500)
+                return JsonResponse({"ok": False, "code": "server_error", "error": f"Upload failed: {exc}"}, status=500)
             messages.error(request, f"Upload failed: {exc}")
 
     result_row = (
@@ -374,133 +462,140 @@ def admin_template_upload(request):
 @require_POST
 def admin_template_quick_review(request, pk):
     """Apply quick inline category/title/OCR-text corrections and validation-gated Publish/Draft."""
-    _require_staff(request)
     try:
-        payload = json.loads(request.body.decode("utf-8"))
-    except Exception:
-        payload = request.POST
+        _require_staff(request)
+        try:
+            payload = json.loads(request.body.decode("utf-8"))
+        except Exception:
+            payload = request.POST
 
-    kind = (payload.get("model_kind") or "invitation").strip().lower()
-    if kind == "video":
-        vt = get_object_or_404(VideoTemplate, pk=pk)
+        kind = (payload.get("model_kind") or "invitation").strip().lower()
+        if kind == "video":
+            vt = get_object_or_404(VideoTemplate, pk=pk)
+            new_title = (payload.get("title") or "").strip()
+            if new_title:
+                vt.title = new_title[:120]
+            cat_id = payload.get("category_id")
+            if cat_id and str(cat_id).isdigit():
+                cat = Category.objects.filter(pk=int(cat_id), is_active=True).first()
+                if cat:
+                    vt.category = cat
+            if "is_active" in payload:
+                vt.is_active = bool(payload["is_active"])
+            vt.save()
+            row = _serialize_admin_template_row(vt, "video")
+            if row.get("created_at"):
+                row["created_at"] = row["created_at"].isoformat()
+            return JsonResponse({"ok": True, "result_row": row})
+
+        tpl = get_object_or_404(InvitationTemplate, pk=pk)
         new_title = (payload.get("title") or "").strip()
         if new_title:
-            vt.title = new_title[:120]
+            tpl.title = new_title[:120]
+
         cat_id = payload.get("category_id")
-        if cat_id:
-            cat = Category.objects.filter(pk=cat_id, is_active=True).first()
+        if cat_id and str(cat_id).isdigit():
+            cat = Category.objects.filter(pk=int(cat_id), is_active=True).first()
             if cat:
-                vt.category = cat
-        if "is_active" in payload:
-            vt.is_active = bool(payload["is_active"])
-        vt.save()
-        row = _serialize_admin_template_row(vt, "video")
+                tpl.category = cat
+                tpl.subtitle = f"{cat.name} Invitation"
+
+        text_updates = payload.get("text_updates")
+        if isinstance(text_updates, list) and isinstance(tpl.canvas_json, dict):
+            objs = list(tpl.canvas_json.get("objects") or [])
+            text_indices = [i for i, o in enumerate(objs) if isinstance(o, dict) and str(o.get("type", "")).lower() in {"textbox", "i-text", "text"}]
+            for upd in text_updates:
+                if not isinstance(upd, dict):
+                    continue
+                new_txt = upd.get("text")
+                if new_txt is None:
+                    continue
+                idx_val = upd.get("text_index")
+                target_layer = None
+                if idx_val is not None:
+                    try:
+                        ti = int(idx_val)
+                        if 0 <= ti < len(text_indices):
+                            target_layer = objs[text_indices[ti]]
+                    except (ValueError, TypeError):
+                        target_layer = None
+                if target_layer is None and upd.get("layer_name"):
+                    orig = upd.get("original_text")
+                    for ti in text_indices:
+                        if objs[ti].get("layerName") == upd["layer_name"] and (
+                            orig is None or objs[ti].get("text") == orig
+                        ):
+                            target_layer = objs[ti]
+                            break
+                if target_layer is not None:
+                    target_layer["text"] = str(new_txt)
+                    target_layer["needsReview"] = False
+            tpl.canvas_json["objects"] = objs
+
+        defs = dict(tpl.default_data) if isinstance(tpl.default_data, dict) else {}
+        validation = validate_template_composition(tpl)
+        requested_active = payload.get("is_active")
+        if requested_active is not None:
+            if bool(requested_active) and not validation["passed"]:
+                tpl.is_active = False
+            else:
+                tpl.is_active = bool(requested_active)
+
+        if isinstance(defs.get("processing_report"), dict):
+            processing_report = defs["processing_report"]
+            processing_report["validation"] = validation
+            processing_report["category_slug"] = tpl.category.slug if tpl.category else "other"
+            processing_report["category_name"] = tpl.category.name if tpl.category else "Other"
+            processing_report["needs_review_count"] = len([
+                o for o in ((tpl.canvas_json or {}).get("objects") or [])
+                if isinstance(o, dict) and o.get("needsReview")
+            ])
+            processing_status = (
+                "Processing Failed" if not validation["passed"]
+                else (
+                    "Ready to Edit"
+                    if tpl.is_active or not processing_report.get("manual_review_required")
+                    else "Manual Review Required"
+                )
+            )
+            processing_report["processing_status"] = processing_status
+            processing_report["manual_review_required"] = processing_status == "Manual Review Required"
+            processing_report["manual_review_reason"] = (
+                "" if processing_status == "Ready to Edit"
+                else (
+                    "Fix validation errors before publishing."
+                    if processing_status == "Processing Failed"
+                    else processing_report.get("manual_review_reason") or "Review this draft in the Builder."
+                )
+            )
+            processing_report["stages"] = list(dict.fromkeys([
+                *(processing_report.get("stages") or []),
+                processing_status,
+            ]))
+        tpl.default_data = defs
+        tpl.save()
+
+        DesignTemplate.objects.filter(legacy_template=tpl).update(
+            title=tpl.title,
+            category=tpl.category,
+            is_active=tpl.is_active,
+            canvas_json=tpl.canvas_json,
+        )
+        row = _serialize_admin_template_row(tpl, "invitation")
         if row.get("created_at"):
             row["created_at"] = row["created_at"].isoformat()
-        return JsonResponse({"ok": True, "result_row": row})
-
-    tpl = get_object_or_404(InvitationTemplate, pk=pk)
-    new_title = (payload.get("title") or "").strip()
-    if new_title:
-        tpl.title = new_title[:120]
-
-    cat_id = payload.get("category_id")
-    if cat_id:
-        cat = Category.objects.filter(pk=cat_id, is_active=True).first()
-        if cat:
-            tpl.category = cat
-            tpl.subtitle = f"{cat.name} Invitation"
-
-    text_updates = payload.get("text_updates")
-    if isinstance(text_updates, list) and isinstance(tpl.canvas_json, dict):
-        objs = list(tpl.canvas_json.get("objects") or [])
-        text_indices = [i for i, o in enumerate(objs) if isinstance(o, dict) and str(o.get("type", "")).lower() in {"textbox", "i-text", "text"}]
-        for upd in text_updates:
-            if not isinstance(upd, dict):
-                continue
-            new_txt = upd.get("text")
-            if new_txt is None:
-                continue
-            idx_val = upd.get("text_index")
-            target_layer = None
-            if idx_val is not None:
-                try:
-                    ti = int(idx_val)
-                    if 0 <= ti < len(text_indices):
-                        target_layer = objs[text_indices[ti]]
-                except (ValueError, TypeError):
-                    target_layer = None
-            if target_layer is None and upd.get("layer_name"):
-                orig = upd.get("original_text")
-                for ti in text_indices:
-                    if objs[ti].get("layerName") == upd["layer_name"] and (
-                        orig is None or objs[ti].get("text") == orig
-                    ):
-                        target_layer = objs[ti]
-                        break
-            if target_layer is not None:
-                target_layer["text"] = str(new_txt)
-                target_layer["needsReview"] = False
-        tpl.canvas_json["objects"] = objs
-
-    defs = dict(tpl.default_data) if isinstance(tpl.default_data, dict) else {}
-    validation = validate_template_composition(tpl)
-    requested_active = payload.get("is_active")
-    if requested_active is not None:
-        if bool(requested_active) and not validation["passed"]:
-            tpl.is_active = False
-        else:
-            tpl.is_active = bool(requested_active)
-
-    if isinstance(defs.get("processing_report"), dict):
-        processing_report = defs["processing_report"]
-        processing_report["validation"] = validation
-        processing_report["category_slug"] = tpl.category.slug if tpl.category else "other"
-        processing_report["category_name"] = tpl.category.name if tpl.category else "Other"
-        processing_report["needs_review_count"] = len([
-            o for o in ((tpl.canvas_json or {}).get("objects") or [])
-            if isinstance(o, dict) and o.get("needsReview")
-        ])
-        processing_status = (
-            "Processing Failed" if not validation["passed"]
-            else (
-                "Ready to Edit"
-                if tpl.is_active or not processing_report.get("manual_review_required")
-                else "Manual Review Required"
-            )
-        )
-        processing_report["processing_status"] = processing_status
-        processing_report["manual_review_required"] = processing_status == "Manual Review Required"
-        processing_report["manual_review_reason"] = (
-            "" if processing_status == "Ready to Edit"
-            else (
-                "Fix validation errors before publishing."
-                if processing_status == "Processing Failed"
-                else processing_report.get("manual_review_reason") or "Review this draft in the Builder."
-            )
-        )
-        processing_report["stages"] = list(dict.fromkeys([
-            *(processing_report.get("stages") or []),
-            processing_status,
-        ]))
-    tpl.default_data = defs
-    tpl.save()
-
-    DesignTemplate.objects.filter(legacy_template=tpl).update(
-        title=tpl.title,
-        category=tpl.category,
-        is_active=tpl.is_active,
-        canvas_json=tpl.canvas_json,
-    )
-    row = _serialize_admin_template_row(tpl, "invitation")
-    if row.get("created_at"):
-        row["created_at"] = row["created_at"].isoformat()
-    return JsonResponse({
-        "ok": True,
-        "result_row": row,
-        "validation": validation,
-        "published": tpl.is_active,
-    })
+        return JsonResponse({
+            "ok": True,
+            "result_row": row,
+            "validation": validation,
+            "published": tpl.is_active,
+        })
+    except PermissionDenied:
+        return JsonResponse({"ok": False, "error": "Staff admin permission required."}, status=403)
+    except Http404:
+        return JsonResponse({"ok": False, "error": "Template not found."}, status=404)
+    except Exception as exc:
+        return JsonResponse({"ok": False, "error": f"Review save failed: {exc}"}, status=500)
 
 
 def admin_template_bulk_upload(request):

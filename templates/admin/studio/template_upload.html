@@ -235,7 +235,38 @@
   const stageNote = document.getElementById("pipeline-stage-note");
   const reviewCard = document.getElementById("ajax-review-card");
   const errorCard = document.getElementById("ajax-error-card");
-  const csrfToken = document.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
+  const uploadUrl = "{% url 'admin:admin_template_upload' %}";
+
+  function getCookie(name) {
+    const match = document.cookie.match(new RegExp("(?:^|; )" + name.replace(/[.*+?^${}()|[\\]\\\\]/g, "\\\\$&") + "=([^;]*)"));
+    return match ? decodeURIComponent(match[1]) : "";
+  }
+
+  function getCsrfToken() {
+    return form.querySelector("[name=csrfmiddlewaretoken]")?.value || getCookie("csrftoken") || "";
+  }
+
+  async function parseStructuredJsonResponse(resp) {
+    const contentType = (resp.headers.get("content-type") || "").toLowerCase();
+    const rawText = await resp.text();
+    if (!contentType.includes("application/json")) {
+      if (resp.redirected && resp.url && resp.url.includes("/admin/login")) {
+        throw new Error("Admin session expired or not authenticated. Please log in again.");
+      }
+      if (resp.status === 413) {
+        throw new Error("Upload rejected by server (HTTP 413: file too large).");
+      }
+      if (resp.status === 403) {
+        throw new Error("Permission or CSRF verification failed (HTTP 403). Refresh the page and retry.");
+      }
+      throw new Error(`Server returned a non-JSON response (HTTP ${resp.status}). Check server logs or session status.`);
+    }
+    try {
+      return JSON.parse(rawText);
+    } catch (parseErr) {
+      throw new Error(`Invalid JSON returned by server (HTTP ${resp.status}): ${parseErr.message}`);
+    }
+  }
 
   let userOverrodeCategory = false;
   let userTypedTitle = Boolean(titleEl.value.trim());
@@ -422,17 +453,22 @@
     fd.append("ajax", "1");
 
     try {
-      const resp = await fetch(window.location.href, {
+      const resp = await fetch(uploadUrl, {
         method: "POST",
-        headers: { "X-Requested-With": "XMLHttpRequest", "X-CSRFToken": csrfToken },
+        headers: {
+          "X-Requested-With": "XMLHttpRequest",
+          "Accept": "application/json",
+          "X-CSRFToken": getCsrfToken(),
+        },
+        credentials: "same-origin",
         body: fd,
       });
-      const data = await resp.json();
+      const data = await parseStructuredJsonResponse(resp);
       if (!resp.ok || !data.ok) {
         highlightStages(["Processing Failed"], false);
         stageNote.textContent = "Processing Failed";
         errorCard.style.display = "block";
-        errorCard.textContent = data.error || "Upload failed.";
+        errorCard.textContent = data.error || `Upload failed (HTTP ${resp.status}).`;
       } else {
         const stages = (data.processing_report && data.processing_report.stages) || ["Uploaded", "Editable Layers Generated", "Ready to Edit"];
         highlightStages(stages, false);
@@ -447,7 +483,7 @@
       highlightStages(["Processing Failed"], false);
       stageNote.textContent = "Processing Failed";
       errorCard.style.display = "block";
-      errorCard.textContent = `Network or server error: ${err}`;
+      errorCard.textContent = err && err.message ? err.message : `Upload error: ${err}`;
     } finally {
       submitBtn.disabled = false;
       submitBtn.textContent = "Upload & Process Automatically";
@@ -480,11 +516,14 @@
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          "X-CSRFToken": csrfToken,
+          "X-Requested-With": "XMLHttpRequest",
+          "Accept": "application/json",
+          "X-CSRFToken": getCsrfToken(),
         },
+        credentials: "same-origin",
         body: JSON.stringify(payload),
       });
-      const data = await resp.json();
+      const data = await parseStructuredJsonResponse(resp);
       if (resp.ok && data.ok) {
         const row = data.result_row || {};
         document.getElementById("rev-title-heading").textContent = row.title || payload.title;

@@ -20,6 +20,7 @@ from django.utils.text import slugify
 from PIL import Image, ImageOps
 
 from .admin_views import (
+    admin_ajax_or_page_view,
     admin_detect_category_api,
     admin_media_library,
     admin_site_settings,
@@ -1614,12 +1615,12 @@ if not getattr(admin.site, "_inviteora_customized", False):
             path("templates/", admin.site.admin_view(admin_templates_hub), name="admin_templates_hub"),
             path("templates/builder/", admin.site.admin_view(admin_template_builder), name="admin_template_builder"),
             path("templates/builder/<int:pk>/", admin.site.admin_view(admin_template_builder), name="admin_template_builder_edit"),
-            path("templates/upload/", admin.site.admin_view(admin_template_upload), name="admin_template_upload"),
-            path("templates/<int:pk>/review/", admin.site.admin_view(admin_template_quick_review), name="admin_template_quick_review"),
+            path("templates/upload/", admin_ajax_or_page_view(admin_template_upload), name="admin_template_upload"),
+            path("templates/<int:pk>/review/", admin_ajax_or_page_view(admin_template_quick_review), name="admin_template_quick_review"),
             path("templates/bulk-upload/", admin.site.admin_view(admin_template_bulk_upload), name="admin_template_bulk_upload"),
-            path("templates/bulk-upload/item/", admin.site.admin_view(admin_template_bulk_upload_item), name="admin_template_bulk_upload_item"),
-            path("templates/detect-category/", admin.site.admin_view(admin_detect_category_api), name="admin_detect_category_api"),
-            path("templates/action/", admin.site.admin_view(admin_template_quick_action), name="admin_template_quick_action"),
+            path("templates/bulk-upload/item/", admin_ajax_or_page_view(admin_template_bulk_upload_item), name="admin_template_bulk_upload_item"),
+            path("templates/detect-category/", admin_ajax_or_page_view(admin_detect_category_api), name="admin_detect_category_api"),
+            path("templates/action/", admin_ajax_or_page_view(admin_template_quick_action), name="admin_template_quick_action"),
             path("media-library/", admin.site.admin_view(admin_media_library), name="admin_media_library"),
             path("site-settings/", admin.site.admin_view(admin_site_settings), name="admin_site_settings"),
         ]

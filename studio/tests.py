@@ -3005,3 +3005,174 @@ class UniversalOcrInpaintingAndCoordinateTests(TestCase):
         self.assertGreaterEqual(b_val, 170, fg_hex)
 
 
+class AdminUploadJsonResponseContractTests(TestCase):
+    def setUp(self):
+        from .category_detector import ensure_supported_categories
+
+        ensure_supported_categories()
+
+    def test_upload_endpoint_returns_structured_json_for_auth_csrf_errors_and_success(self):
+        from django.contrib.auth import get_user_model
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from django.test import Client
+        from PIL import ImageDraw, ImageFont
+
+        with tempfile.TemporaryDirectory() as tmp_media, override_settings(
+            DEBUG=False,
+            MEDIA_ROOT=tmp_media,
+            MEDIA_URL="/media/",
+            STORAGES={
+                "default": {
+                    "BACKEND": "django.core.files.storage.FileSystemStorage",
+                    "OPTIONS": {"location": tmp_media, "base_url": "/media/"},
+                },
+                "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+            },
+        ):
+            User = get_user_model()
+            admin_user = User.objects.create_superuser("ajax_adm", "ajax@inviteora.test", "Pass123!")
+            customer_user = User.objects.create_user("ajax_cust", "cust@inviteora.test", "Pass123!")
+
+            # 1. Unauthenticated GET preserves redirect to admin login
+            c_anon = Client(enforce_csrf_checks=True)
+            r_get_anon = c_anon.get("/admin/templates/upload/")
+            self.assertEqual(r_get_anon.status_code, 302)
+            self.assertIn("/admin/login/", r_get_anon["Location"])
+
+            # 2. Unauthenticated AJAX POST with valid CSRF returns 401 JSON (never HTML login redirect)
+            c_anon.get("/admin/login/")
+            csrf_anon = c_anon.cookies["csrftoken"].value
+            r_ajax_anon = c_anon.post(
+                "/admin/templates/upload/",
+                data={"csrfmiddlewaretoken": csrf_anon, "ajax": "1"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                HTTP_ACCEPT="application/json",
+                HTTP_X_CSRFTOKEN=csrf_anon,
+            )
+            self.assertEqual(r_ajax_anon.status_code, 401)
+            self.assertIn("application/json", r_ajax_anon["Content-Type"])
+            self.assertEqual(r_ajax_anon.json()["code"], "auth_required")
+
+            # 3. Authenticated non-staff AJAX POST returns 403 JSON (never HTML redirect)
+            c_cust = Client(enforce_csrf_checks=True)
+            c_cust.force_login(customer_user)
+            c_cust.get("/")
+            csrf_cust = c_cust.cookies["csrftoken"].value
+            r_ajax_cust = c_cust.post(
+                "/admin/templates/upload/",
+                data={"csrfmiddlewaretoken": csrf_cust, "ajax": "1"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                HTTP_ACCEPT="application/json",
+                HTTP_X_CSRFTOKEN=csrf_cust,
+            )
+            self.assertEqual(r_ajax_cust.status_code, 403)
+            self.assertIn("application/json", r_ajax_cust["Content-Type"])
+            self.assertEqual(r_ajax_cust.json()["code"], "permission_denied")
+
+            # 4. Bad CSRF on AJAX POST returns 403 JSON, whereas non-AJAX keeps HTML 403
+            c_adm = Client(enforce_csrf_checks=True)
+            c_adm.force_login(admin_user)
+            c_adm.get("/admin/templates/upload/")
+            csrf_adm = c_adm.cookies["csrftoken"].value
+
+            r_bad_csrf_ajax = c_adm.post(
+                "/admin/templates/upload/",
+                data={"ajax": "1"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                HTTP_ACCEPT="application/json",
+                HTTP_X_CSRFTOKEN="invalid_token",
+            )
+            self.assertEqual(r_bad_csrf_ajax.status_code, 403)
+            self.assertIn("application/json", r_bad_csrf_ajax["Content-Type"])
+            self.assertEqual(r_bad_csrf_ajax.json()["code"], "csrf_failed")
+
+            r_bad_csrf_html = c_adm.post("/admin/templates/upload/", data={"title": "Test"})
+            self.assertEqual(r_bad_csrf_html.status_code, 403)
+            self.assertIn("text/html", r_bad_csrf_html["Content-Type"])
+
+            # 5. Non-numeric category returns 400 JSON instead of unhandled 500 ValueError HTML
+            r_bad_cat = c_adm.post(
+                "/admin/templates/upload/",
+                data={"csrfmiddlewaretoken": csrf_adm, "ajax": "1", "category": "wedding"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                HTTP_ACCEPT="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            )
+            self.assertEqual(r_bad_cat.status_code, 400)
+            self.assertIn("application/json", r_bad_cat["Content-Type"])
+            self.assertFalse(r_bad_cat.json()["ok"])
+
+            # 6. Missing file returns 400 JSON
+            r_missing = c_adm.post(
+                "/admin/templates/upload/",
+                data={"csrfmiddlewaretoken": csrf_adm, "ajax": "1", "category": "auto"},
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                HTTP_ACCEPT="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            )
+            self.assertEqual(r_missing.status_code, 400)
+            self.assertIn("application/json", r_missing["Content-Type"])
+            self.assertFalse(r_missing.json()["ok"])
+
+            # 7. Real JPG & PNG AJAX uploads return valid 200 JSON, and duplicate returns 409 JSON
+            for fmt, fname, ctype in (
+                ("JPEG", "wedding_ajax_ok.jpg", "image/jpeg"),
+                ("PNG", "birthday_ajax_ok.png", "image/png"),
+            ):
+                im = Image.new("RGB", (600, 840), "#fbf5ea")
+                d = ImageDraw.Draw(im)
+                d.text((160, 220), "SAVE THE DATE" if fmt == "JPEG" else "HAPPY BIRTHDAY", fill="#5c1622", font=ImageFont.load_default(size=28))
+                buf = io.BytesIO()
+                im.save(buf, format=fmt)
+                r_ok = c_adm.post(
+                    "/admin/templates/upload/",
+                    data={
+                        "csrfmiddlewaretoken": csrf_adm,
+                        "ajax": "1",
+                        "category": "auto",
+                        "status": "published",
+                        "template_file": SimpleUploadedFile(fname, buf.getvalue(), content_type=ctype),
+                    },
+                    HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                    HTTP_ACCEPT="application/json",
+                    HTTP_X_CSRFTOKEN=csrf_adm,
+                )
+                self.assertEqual(r_ok.status_code, 200, r_ok.content)
+                self.assertIn("application/json", r_ok["Content-Type"])
+                payload = r_ok.json()
+                self.assertTrue(payload["ok"])
+                self.assertTrue(payload["result_row"]["id"])
+
+                if fmt == "JPEG":
+                    r_dup = c_adm.post(
+                        "/admin/templates/upload/",
+                        data={
+                            "csrfmiddlewaretoken": csrf_adm,
+                            "ajax": "1",
+                            "category": "auto",
+                            "status": "published",
+                            "template_file": SimpleUploadedFile(fname, buf.getvalue(), content_type=ctype),
+                        },
+                        HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                        HTTP_ACCEPT="application/json",
+                        HTTP_X_CSRFTOKEN=csrf_adm,
+                    )
+                    self.assertEqual(r_dup.status_code, 409)
+                    self.assertIn("application/json", r_dup["Content-Type"])
+                    self.assertTrue(r_dup.json()["duplicate"])
+
+            # 8. Quick review save endpoint returns 404 JSON on missing ID instead of HTML 404
+            r_rev_missing = c_adm.post(
+                "/admin/templates/999999/review/",
+                data=json.dumps({"title": "Missing"}),
+                content_type="application/json",
+                HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                HTTP_ACCEPT="application/json",
+                HTTP_X_CSRFTOKEN=csrf_adm,
+            )
+            self.assertEqual(r_rev_missing.status_code, 404)
+            self.assertIn("application/json", r_rev_missing["Content-Type"])
+            self.assertFalse(r_rev_missing.json()["ok"])
+
+
+

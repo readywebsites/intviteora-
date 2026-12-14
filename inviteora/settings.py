@@ -17,6 +17,7 @@ CSRF_TRUSTED_ORIGINS = [
     "https://inviteora.biz499.com",
     "https://www.inviteora.biz499.com",
 ]
+CSRF_FAILURE_VIEW = "studio.admin_views.admin_csrf_failure"
 
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
