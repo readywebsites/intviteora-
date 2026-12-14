@@ -1426,7 +1426,8 @@ class TemplateReconstructionTests(TestCase):
                 ocr_result = detect_image_text_regions(image_bytes, category_slug="wedding")
                 if ocr_result.get("ocr_available"):
                     self.assertTrue(any(obj.get("ocrRegionId") for obj in textbox_layers))
-                    self.assertTrue(any(obj.get("isTextCoverPatch") for obj in tpl.canvas_json["objects"]))
+                    self.assertTrue(tpl.default_data.get("clean_background_applied"))
+                    self.assertFalse(any(obj.get("isTextCoverPatch") for obj in tpl.canvas_json["objects"]))
                 else:
                     self.assertGreaterEqual(len(tpl.canvas_json.get("objects", [])), 8)
 
@@ -1835,7 +1836,8 @@ class EditableTemplateAndOCRTests(TestCase):
                 self.assertTrue(any(o.get("isFlattenedOriginal") for o in objs))
                 self.assertTrue(any(o.get("type") == "textbox" for o in objs))
                 if tpl.default_data.get("ocr_available"):
-                    self.assertTrue(any(o.get("isTextCoverPatch") for o in objs))
+                    self.assertTrue(tpl.default_data.get("clean_background_applied"))
+                    self.assertFalse(any(o.get("isTextCoverPatch") for o in objs))
 
                 # 2. OCR detect API finds text regions on flattened image
                 r_ocr = self.client.post(
@@ -2101,7 +2103,8 @@ class UniversalAutomaticTemplateSystemTests(TestCase):
             self.assertEqual(tpl_wed.get_template_mode(), "editable")
             objs1 = tpl_wed.canvas_json["objects"]
             self.assertTrue(any(o.get("isFlattenedOriginal") for o in objs1))
-            self.assertTrue(any(o.get("isTextCoverPatch") for o in objs1))
+            self.assertTrue(tpl_wed.default_data.get("clean_background_applied"))
+            self.assertFalse(any(o.get("isTextCoverPatch") for o in objs1))
             text_layers1 = [o for o in objs1 if o.get("type") == "textbox"]
             self.assertGreaterEqual(len(text_layers1), 2)
             # Must NOT duplicate generic placeholder names over OCR-detected Wedding card
@@ -2396,7 +2399,8 @@ class UniversalAutomaticTemplateSystemTests(TestCase):
                 ]
                 self.assertEqual(len(text_ids), report["detected_text_count"])
                 self.assertEqual(len(text_ids), len(set(text_ids)))
-                self.assertCountEqual(text_ids, patch_ids)
+                self.assertTrue(template.default_data.get("clean_background_applied"))
+                self.assertEqual(patch_ids, [])
                 for region_id in text_ids:
                     self.assertEqual(
                         sum(obj.get("ocrRegionId") == region_id for obj in text_layers),
@@ -2701,10 +2705,303 @@ class WhiteCanvasContainFramingTests(TestCase):
             self.assertEqual(base_img["top"], 500.0)
 
 
+class UniversalOcrInpaintingAndCoordinateTests(TestCase):
+    def setUp(self):
+        from .category_detector import ensure_supported_categories
 
+        ensure_supported_categories()
+        sync_seed_data(force=True)
+        sync_assets_and_fonts(force=True)
 
+    def _override_media_ctx(self, tmp_media):
+        return override_settings(
+            MEDIA_ROOT=tmp_media,
+            MEDIA_URL="/media/",
+            STORAGES={
+                "default": {
+                    "BACKEND": "django.core.files.storage.FileSystemStorage",
+                    "OPTIONS": {"location": tmp_media, "base_url": "/media/"},
+                },
+                "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+            },
+        )
 
+    def _make_textured_card_bytes(self, fmt="JPEG", size=(640, 900), base_rgb=(245, 224, 198), ink_rgb=(90, 22, 28), lines=None):
+        from PIL import ImageDraw, ImageFont
 
+        w, h = size
+        im = Image.new("RGB", (w, h), base_rgb)
+        pix = im.load()
+        # Subtle warm vertical gradient & paper variation (not pure white) so any white rectangular patch stands out
+        for yy in range(h):
+            delta = int(round((yy / max(1, h - 1) - 0.5) * 18))
+            row_col = (
+                max(0, min(255, base_rgb[0] - delta)),
+                max(0, min(255, base_rgb[1] - delta)),
+                max(0, min(255, base_rgb[2] - delta)),
+            )
+            for xx in range(w):
+                pix[xx, yy] = row_col
 
+        draw = ImageDraw.Draw(im)
+        # Decorative border and corner ornament
+        draw.rectangle((18, 18, w - 18, h - 18), outline=(180, 130, 52), width=4)
+        draw.ellipse((32, 32, 110, 110), fill=(195, 95, 85), outline=(120, 40, 35), width=2)
+
+        for txt, y_frac, fsize in (lines or []):
+            fnt = ImageFont.load_default(size=fsize)
+            bbox = draw.textbbox((0, 0), txt, font=fnt)
+            tw = bbox[2] - bbox[0]
+            draw.text(((w - tw) // 2, int(h * y_frac)), txt, fill=ink_rgb, font=fnt)
+
+        buf = io.BytesIO()
+        im.save(buf, format=fmt)
+        return buf.getvalue()
+
+    def test_inpainting_removes_original_text_without_white_patches_and_preserves_decor(self):
+        from .ocr_service import create_clean_background_image, detect_image_text_regions, generate_clean_cover_patch
+
+        card_bytes = self._make_textured_card_bytes(
+            fmt="PNG",
+            size=(640, 900),
+            base_rgb=(238, 212, 184),
+            ink_rgb=(85, 20, 25),
+            lines=[
+                ("BABY SHOWER", 0.24, 30),
+                ("Priya & Arjun", 0.42, 38),
+                ("15 NOVEMBER 2026", 0.58, 24),
+                ("Rosewood Garden", 0.72, 24),
+            ],
+        )
+        ocr_res = detect_image_text_regions(card_bytes, target_width=640, target_height=900, category_slug="baby-shower")
+        self.assertTrue(ocr_res["ocr_available"], ocr_res.get("error"))
+        self.assertGreaterEqual(len(ocr_res["regions"]), 3)
+
+        clean_bytes = create_clean_background_image(card_bytes, ocr_res["regions"], canvas_w=640, canvas_h=900)
+        orig_im = Image.open(io.BytesIO(card_bytes)).convert("RGB")
+        clean_im = Image.open(io.BytesIO(clean_bytes)).convert("RGB")
+
+        # 1. Original corner ornament & border pixels remain untouched
+        self.assertEqual(clean_im.getpixel((70, 70)), orig_im.getpixel((70, 70)))
+        self.assertEqual(clean_im.getpixel((18, 200)), orig_im.getpixel((18, 200)))
+
+        # 2. Original dark text ink pixels inside OCR regions are gone AND not replaced by white (255,255,255)
+        for reg in ocr_res["regions"]:
+            if reg.get("skip_auto_convert"):
+                continue
+            rx0 = max(0, int(reg["x"]))
+            ry0 = max(0, int(reg["y"]))
+            rx1 = min(640, int(reg["x"] + reg["width"]))
+            ry1 = min(900, int(reg["y"] + reg["height"]))
+            crop = clean_im.crop((rx0, ry0, rx1, ry1))
+            dark_ink_left = sum(1 for r, g, b in crop.getdata() if r < 140 and g < 80 and b < 80)
+            white_patch_px = sum(1 for r, g, b in crop.getdata() if r > 250 and g > 250 and b > 250)
+            self.assertEqual(dark_ink_left, 0, f"Original text ink left in {reg['text']!r}")
+            self.assertEqual(white_patch_px, 0, f"White patch artifacts found in {reg['text']!r}")
+
+        # 3. Cover patch API generates stroke-masked transparent PNG (never opaque white rectangle)
+        first_reg = ocr_res["regions"][0]
+        patch = generate_clean_cover_patch(
+            card_bytes,
+            x=first_reg["x"],
+            y=first_reg["y"],
+            width=first_reg["width"],
+            height=first_reg["height"],
+            mode="inpaint",
+            canvas_w=640,
+            canvas_h=900,
+            return_bytes=True,
+            patch_kind="text",
+        )
+        p_im = Image.open(io.BytesIO(patch["png_bytes"])).convert("RGBA")
+        alphas = list(p_im.getdata(3))
+        self.assertGreater(sum(1 for a in alphas if a == 0), 0, "Expected transparent non-stroke margin in patch")
+
+    def test_coordinate_roundtrip_across_aspect_ratios_and_image_rect(self):
+        from .ocr_service import _to_image_coords, detect_image_text_regions, image_box_to_canvas_box
+
+        # Landscape 1200x800 image placed on 800x1000 portrait canvas (contain fit -> scale=800/1200=2/3, off_x=0, off_y=233.33)
+        land_bytes = self._make_textured_card_bytes(
+            fmt="PNG",
+            size=(1200, 800),
+            lines=[("BIRTHDAY BASH", 0.35, 42), ("24 OCTOBER 2026", 0.55, 28)],
+        )
+        ocr_res = detect_image_text_regions(land_bytes, target_width=800, target_height=1000, category_slug="birthday")
+        self.assertTrue(ocr_res["ocr_available"])
+        self.assertAlmostEqual(ocr_res["image_offset_x"], 0.0, delta=0.5)
+        self.assertAlmostEqual(ocr_res["image_offset_y"], 233.33, delta=1.0)
+        self.assertAlmostEqual(ocr_res["image_scale_x"], ocr_res["image_scale_y"], delta=0.0001)
+
+        # Round-trip canvas box back to natural image pixels
+        for reg in ocr_res["regions"]:
+            ix0, iy0, ix1, iy1 = _to_image_coords(
+                reg["x"], reg["y"], reg["width"], reg["height"], 1200, 800, canvas_w=800, canvas_h=1000
+            )
+            self.assertAlmostEqual(ix0, reg["nat_x"], delta=2.0)
+            self.assertAlmostEqual(iy0, reg["nat_y"], delta=2.0)
+            self.assertAlmostEqual(ix1 - ix0, reg["nat_width"], delta=3.0)
+            self.assertAlmostEqual(iy1 - iy0, reg["nat_height"], delta=3.0)
+
+        # Custom image_rect offset/scaled on canvas
+        custom_rect = {"x": 50.0, "y": 100.0, "width": 600.0, "height": 400.0}
+        cx, cy, cw, ch, _, _ = image_box_to_canvas_box(300, 200, 120, 40, 1200, 800, image_rect=custom_rect)
+        self.assertAlmostEqual(cx, 200.0, delta=0.5)
+        self.assertAlmostEqual(cy, 200.0, delta=0.5)
+        self.assertAlmostEqual(cw, 60.0, delta=0.5)
+        self.assertAlmostEqual(ch, 20.0, delta=0.5)
+
+    def test_low_confidence_garbled_ocr_skipped_and_flagged_for_manual_review(self):
+        from .ocr_service import _score_ocr_region
+
+        conf_bad, rev_bad, _, _, skip_bad = _score_ocr_region("yee,", 411, 42, 24, 736)
+        self.assertTrue(rev_bad)
+        self.assertTrue(skip_bad)
+        self.assertLess(conf_bad, 0.60)
+
+        conf_good, rev_good, _, _, skip_good = _score_ocr_region("TIME", 353, 35, 10, 736)
+        self.assertFalse(rev_good)
+        self.assertFalse(skip_good)
+        self.assertGreaterEqual(conf_good, 0.72)
+
+    def test_fallback_cover_patch_used_only_when_clean_background_unavailable(self):
+        from .template_builder import build_auto_converted_design_json
+
+        card_bytes = self._make_textured_card_bytes(
+            fmt="PNG",
+            size=(600, 840),
+            lines=[("ANNIVERSARY", 0.30, 34), ("25 YEARS", 0.50, 30)],
+        )
+        ocr_res = {
+            "ocr_available": True,
+            "image_width": 600,
+            "image_height": 840,
+            "canvas_width": 600,
+            "canvas_height": 840,
+            "regions": [
+                {"id": "ocr_a1", "text": "ANNIVERSARY", "x": 180, "y": 250, "width": 240, "height": 34, "font_size": 34, "text_color": "#551419", "role": "Invitation Heading", "confidence": 0.9, "needs_review": False},
+            ],
+        }
+        tpl = InvitationTemplate.objects.first()
+        with patch("studio.template_builder.create_clean_background_image", side_effect=RuntimeError("boom")):
+            cjson, defs = build_auto_converted_design_json(
+                tpl, card_bytes, "/media/orig.png", 600, 840, ocr_res, {"visual_regions": []},
+                lambda fname, b: f"/media/test/{fname}",
+            )
+        self.assertFalse(defs["clean_background_applied"])
+        self.assertTrue(any(o.get("isTextCoverPatch") for o in cjson["objects"]))
+
+    def test_upload_jpg_and_png_categories_edit_save_reopen_export_and_video_studio(self):
+        with tempfile.TemporaryDirectory() as tmp_media, self._override_media_ctx(tmp_media):
+            admin_user = get_user_model().objects.create_superuser(
+                "e2e_ocr_admin", "e2e_ocr@inviteora.test", "AdminPass123!"
+            )
+            self.client.force_login(admin_user)
+
+            cases = [
+                ("birthday_party.jpg", "JPEG", "birthday", [("HAPPY BIRTHDAY", 0.25, 32), ("Aarav Turns 5", 0.45, 36), ("20 December 2026", 0.65, 22)]),
+                ("baby_shower_bloom.png", "PNG", "baby-shower", [("BABY SHOWER", 0.25, 32), ("Priya & Arjun", 0.45, 36), ("15 November 2026", 0.65, 22)]),
+                ("anniversary_gala.jpg", "JPEG", "anniversary", [("ANNIVERSARY GALA", 0.25, 30), ("Rajesh & Sunita", 0.45, 34), ("25 Years Together", 0.65, 22)]),
+            ]
+            for fname, fmt, expected_cat, lines in cases:
+                raw_bytes = self._make_textured_card_bytes(fmt=fmt, size=(640, 900), lines=lines)
+                ctype = "image/jpeg" if fmt == "JPEG" else "image/png"
+                resp = self.client.post(
+                    reverse("admin:admin_template_upload"),
+                    data={"category": "auto", "status": "published", "template_file": SimpleUploadedFile(fname, raw_bytes, content_type=ctype)},
+                    HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                )
+                self.assertEqual(resp.status_code, 200)
+                data = resp.json()
+                self.assertTrue(data["ok"], data)
+                self.assertEqual(data["result_row"]["category_slug"], expected_cat)
+                tpl = InvitationTemplate.objects.get(pk=data["result_row"]["id"])
+                objs = tpl.canvas_json["objects"]
+                text_objs = [o for o in objs if o.get("type") == "textbox"]
+                self.assertGreaterEqual(len(text_objs), 2)
+                self.assertTrue(tpl.default_data.get("clean_background_applied"))
+                self.assertFalse(any(o.get("isTextCoverPatch") for o in objs))
+
+                # Original uploaded image remains unmodified
+                with tpl.preview_image.open("rb") as orig_fh:
+                    self.assertEqual(orig_fh.read(), raw_bytes)
+
+                # Edit first text layer, save design, reopen, and export PDF
+                edited_json = json.loads(json.dumps(tpl.canvas_json))
+                first_tb = next(o for o in edited_json["objects"] if o.get("type") == "textbox")
+                first_tb["text"] = f"Custom {expected_cat.title()}"
+                first_tb["left"] += 15
+                r_save = self.client.post(
+                    reverse("api_design_save"),
+                    data=json.dumps({
+                        "title": f"Saved {expected_cat}",
+                        "width": tpl.canvas_width,
+                        "height": tpl.canvas_height,
+                        "legacy_template_slug": tpl.slug,
+                        "pages": [{"page_number": 1, "name": "Page 1", "background_color": "#ffffff", "canvas_json": edited_json}],
+                    }),
+                    content_type="application/json",
+                )
+                self.assertEqual(r_save.status_code, 200)
+                did = r_save.json()["design_id"]
+                r_reopen = self.client.get(reverse("studio_edit_design", kwargs={"pk": did}))
+                self.assertEqual(r_reopen.status_code, 200)
+                self.assertContains(r_reopen, f"Custom {expected_cat.title()}")
+
+                exp_buf = io.BytesIO()
+                Image.new("RGB", (120, 160), "#ffffff").save(exp_buf, format="PNG")
+                r_pdf = self.client.post(
+                    reverse("export_pdf"),
+                    data=json.dumps({
+                        "image_data": "data:image/png;base64," + base64.b64encode(exp_buf.getvalue()).decode("ascii"),
+                        "filename": f"{expected_cat}.pdf",
+                    }),
+                    content_type="application/json",
+                )
+                self.assertEqual(r_pdf.status_code, 200)
+                self.assertTrue(r_pdf.content.startswith(b"%PDF-"))
+
+            # Existing editable template & Video Studio remain intact
+            existing_tpl = InvitationTemplate.objects.filter(is_active=True).exclude(slug__startswith="birthday-").first()
+            self.assertEqual(self.client.get(reverse("editor", kwargs={"slug": existing_tpl.slug})).status_code, 200)
+            vt = VideoTemplate.objects.filter(is_active=True).first()
+            if vt:
+                self.assertEqual(self.client.get(reverse("video_studio_template", kwargs={"slug": vt.slug})).status_code, 200)
+
+    def test_garbled_mojibake_ocr_flagged_and_thin_light_ink_preserved(self):
+        from PIL import ImageDraw, ImageFilter, ImageFont
+        from .ocr_service import _sample_region_colors, _score_ocr_region
+
+        # Multi-char mojibake / punctuation gibberish must be skipped and trigger manual review
+        for garbled in ("Öe#räfööüFTöWdiifd.", "/Jha'J", "ee?un.onq", "yee,"):
+            conf, needs_rev, _align, _font, skip = _score_ocr_region(garbled, 120, 200, 24, 1024)
+            self.assertLess(conf, 0.60, garbled)
+            self.assertTrue(needs_rev, garbled)
+            self.assertTrue(skip, garbled)
+
+        # Bullet-prefixed phrase flags review without breaking readable normal text
+        conf_b, needs_b, _, _, skip_b = _score_ocr_region("•ted to Join us", 400, 140, 18, 1024)
+        self.assertTrue(needs_b)
+        self.assertFalse(skip_b)
+        self.assertLess(conf_b, 0.72)
+
+        for valid in ("Aisha's Mehndi", "11 SHREE GANESHAYA NAMAH 11", "06:00 PM", "12th", "Mr.", "rsvp@invite.in"):
+            conf_v, needs_v, _, _, skip_v = _score_ocr_region(valid, 200, 140, 20, 1024)
+            self.assertFalse(skip_v, valid)
+            if len(valid) > 4 and valid != "12th":
+                self.assertFalse(needs_v, (valid, conf_v))
+
+        # Thin light/white anti-aliased stroke on rich orange must keep bright core ink (not halo orange)
+        im = Image.new("RGB", (140, 70), (221, 121, 30))
+        d = ImageDraw.Draw(im)
+        d.text((34, 22), "12th", fill=(255, 250, 240), font=ImageFont.load_default(size=18))
+        im = im.filter(ImageFilter.GaussianBlur(radius=0.6))
+        bg_hex, fg_hex = _sample_region_colors(im, 32, 20, 48, 26)
+        r_val = int(fg_hex[1:3], 16)
+        g_val = int(fg_hex[3:5], 16)
+        b_val = int(fg_hex[5:7], 16)
+        self.assertTrue(bg_hex.startswith("#"))
+        self.assertGreaterEqual(r_val, 240, fg_hex)
+        self.assertGreaterEqual(g_val, 210, fg_hex)
+        self.assertGreaterEqual(b_val, 170, fg_hex)
 
 

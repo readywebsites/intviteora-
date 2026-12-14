@@ -6,6 +6,8 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 
 from .ocr_service import (
+    _to_image_coords,
+    compute_image_placement,
     create_clean_background_image,
     detect_image_text_regions,
     detect_visual_regions,
@@ -330,6 +332,8 @@ def _make_textbox(text, layer_name, left, top, width, font_family, font_size, fi
         obj["ocrConfidence"] = extra["ocrConfidence"]
     if extra.get("needsReview"):
         obj["needsReview"] = True
+    if extra.get("cleanBackgroundApplied"):
+        obj["cleanBackgroundApplied"] = True
     return obj
 
 
@@ -586,9 +590,9 @@ def build_auto_converted_design_json(
 ):
     """
     Universal automatic composition builder for flattened raster uploads that contain OCR-detected text
-    and/or visual regions. Visually removes detected text from a non-destructive background copy, adds
-    matching background cover patches with stable IDs, places independent editable text layers once,
-    and remains idempotent across reprocessing.
+    and/or visual regions. Visually removes detected text from a non-destructive background copy via
+    stroke-aware inpainting (avoiding redundant cover patches), places independent editable text layers
+    at exact coordinates, and remains idempotent across reprocessing.
     """
     canvas_w, canvas_h = _resolve_canvas_dims(tpl, nat_w or 500, nat_h or 700)
     img_w = nat_w or canvas_w
@@ -599,32 +603,140 @@ def build_auto_converted_design_json(
     ocr_regions = (ocr_res or {}).get("regions") or []
     vis_regions = (visual_res or {}).get("visual_regions") or []
 
-    contain_scale = min(canvas_w / max(1, img_w), canvas_h / max(1, img_h))
-    disp_w = img_w * contain_scale
-    disp_h = img_h * contain_scale
-    off_x = (canvas_w - disp_w) / 2.0
-    off_y = (canvas_h - disp_h) / 2.0
+    off_x, off_y, contain_scale, _, _, _ = compute_image_placement(
+        img_w, img_h, canvas_w=canvas_w, canvas_h=canvas_h
+    )
     ocr_cw = float((ocr_res or {}).get("canvas_width") or img_w or 1.0)
     ocr_ch = float((ocr_res or {}).get("canvas_height") or img_h or 1.0)
-    sx_to_img = img_w / max(1.0, ocr_cw)
-    sy_to_img = img_h / max(1.0, ocr_ch)
+    _, _, ocr_sx, ocr_sy, _, _ = compute_image_placement(img_w, img_h, canvas_w=ocr_cw, canvas_h=ocr_ch)
 
     existing_objs = (existing_canvas_json or {}).get("objects") if isinstance(existing_canvas_json, dict) else []
 
-    # Create a non-destructive cleaned background copy with detected text visually inpainted out,
-    # keeping the original uploaded preview_image untouched.
-    bg_src_url = img_url
-    reconstruction_errors = []
-    if raw_bytes and ocr_regions:
-        try:
-            clean_bg_bytes = create_clean_background_image(
-                raw_bytes,
-                ocr_regions,
+    # Separate confident convertible OCR regions from low-confidence/garbled fragments
+    convertible_items = []
+    review_items = []
+    convertible_nat_regions = []
+    for idx, reg in enumerate(ocr_regions):
+        reg_id = reg.get("id") or f"ocr_{idx + 1}"
+        if reg.get("nat_x") is not None and reg.get("nat_width") is not None:
+            ix = float(reg["nat_x"])
+            iy = float(reg["nat_y"])
+            iw = max(4.0, float(reg["nat_width"]))
+            ih = max(4.0, float(reg["nat_height"]))
+        else:
+            x0, y0, x1, y1 = _to_image_coords(
+                reg.get("x", 0),
+                reg.get("y", 0),
+                reg.get("width", 10),
+                reg.get("height", 10),
+                img_w,
+                img_h,
                 canvas_w=ocr_cw,
                 canvas_h=ocr_ch,
             )
+            ix, iy, iw, ih = float(x0), float(y0), float(x1 - x0), float(y1 - y0)
+
+        if reg.get("skip_auto_convert"):
+            review_items.append({
+                "id": reg_id,
+                "text": reg.get("text", ""),
+                "role": reg.get("role") or "Text Region",
+                "confidence": reg.get("confidence", 0.4),
+                "skipped": True,
+            })
+            continue
+
+        nat_reg = dict(reg)
+        nat_reg["nat_x"] = ix
+        nat_reg["nat_y"] = iy
+        nat_reg["nat_width"] = iw
+        nat_reg["nat_height"] = ih
+        convertible_nat_regions.append(nat_reg)
+        convertible_items.append((idx, reg_id, reg, ix, iy, iw, ih))
+
+    # 1. Extract only genuine isolated non-overlapping photo regions (never corner decor/calligraphy)
+    extracted_visuals = []
+    extracted_visual_objects = []
+    extracted_photo_nat_boxes = []
+    visual_extraction_errors = []
+    vis_cw = float((visual_res or {}).get("canvas_width") or canvas_w or 1.0)
+    vis_ch = float((visual_res or {}).get("canvas_height") or canvas_h or 1.0)
+    for idx, vreg in enumerate(vis_regions[:4]):
+        if vreg.get("kind") != "photo":
+            continue
+        if vreg.get("width", 0) > vis_cw * 0.40 or vreg.get("height", 0) > vis_ch * 0.40:
+            continue
+        vx0, vy0, vx1, vy1 = _to_image_coords(
+            vreg.get("x", 0), vreg.get("y", 0), vreg.get("width", 10), vreg.get("height", 10),
+            img_w, img_h, canvas_w=vis_cw, canvas_h=vis_ch,
+        )
+        # Skip if overlapping any OCR text box
+        overlaps_text = any(
+            not (vx1 <= nr["nat_x"] or vx0 >= nr["nat_x"] + nr["nat_width"] or vy1 <= nr["nat_y"] or vy0 >= nr["nat_y"] + nr["nat_height"])
+            for nr in convertible_nat_regions
+        )
+        if overlaps_text:
+            continue
+        try:
+            ext = extract_transparent_visual_element(
+                raw_bytes,
+                x=vx0,
+                y=vy0,
+                width=max(4, vx1 - vx0),
+                height=max(4, vy1 - vy0),
+                paper_bg_color=paper_bg,
+                canvas_w=img_w,
+                canvas_h=img_h,
+                include_cover_patch=False,
+            )
+            vis_id = vreg.get("id") or f"vis_{idx + 1}"
+            el_url = save_asset_cb(f"vis_el_{idx + 1}.png", ext["png_bytes"])
+            ew_nat = max(8, round(ext["width"]))
+            eh_nat = max(8, round(ext["height"]))
+            extracted_photo_nat_boxes.append((vx0, vy0, vx1, vy1))
+            extracted_visual_objects.append({
+                "type": "image",
+                "version": "5.3.0",
+                "id": f"vis_el_{vis_id}",
+                "originX": "center",
+                "originY": "center",
+                "left": round((ext["x"] + ew_nat / 2.0) * contain_scale + off_x, 1),
+                "top": round((ext["y"] + eh_nat / 2.0) * contain_scale + off_y, 1),
+                "width": ew_nat,
+                "height": eh_nat,
+                "scaleX": round(contain_scale, 4),
+                "scaleY": round(contain_scale, 4),
+                "crossOrigin": "anonymous",
+                "src": el_url,
+                "opacity": 1,
+                "selectable": True,
+                "evented": True,
+                "isDecorativeElement": False,
+                "layerRole": "photo_placeholder",
+                "layerName": vreg["label"],
+            })
+            extracted_visuals.append(vreg)
+        except Exception as exc:
+            visual_extraction_errors.append(f"Visual region {vreg.get('id') or idx + 1} could not be extracted: {exc}")
+            continue
+
+    # 2. Create a non-destructive cleaned background copy with detected text (and extracted photo slots)
+    #    visually removed via stroke-aware inpainting, keeping the original preview_image untouched.
+    bg_src_url = img_url
+    clean_bg_created = False
+    reconstruction_errors = []
+    if raw_bytes and (convertible_nat_regions or extracted_photo_nat_boxes):
+        try:
+            clean_bg_bytes = create_clean_background_image(
+                raw_bytes,
+                convertible_nat_regions,
+                canvas_w=img_w,
+                canvas_h=img_h,
+                extra_erase_boxes=extracted_photo_nat_boxes,
+            )
             if clean_bg_bytes:
                 bg_src_url = save_asset_cb("clean_background.png", clean_bg_bytes)
+                clean_bg_created = bool(bg_src_url)
         except Exception as exc:
             reconstruction_errors.append(f"Clean background reconstruction failed: {exc}")
             bg_src_url = img_url
@@ -651,48 +763,51 @@ def build_auto_converted_design_json(
             "locked": True,
             "isBackgroundArt": True,
             "isFlattenedOriginal": True,
-            "layerName": "Original Invitation Image",
+            "cleanBackgroundApplied": clean_bg_created,
+            "layerName": "Cleaned Invitation Background" if clean_bg_created else "Original Invitation Image",
         })
 
-    # 1. Extract only genuine isolated photo regions or edge/corner decor outside central text zone
-    #    so missed calligraphy/script headings in the center never become uneditable image cutouts.
-    extracted_visuals = []
-    visual_extraction_errors = []
-    vis_cw = float((visual_res or {}).get("canvas_width") or canvas_w or 1.0)
-    vis_ch = float((visual_res or {}).get("canvas_height") or canvas_h or 1.0)
-    for idx, vreg in enumerate(vis_regions[:4]):
-        if vreg.get("width", 0) > vis_cw * 0.32 or vreg.get("height", 0) > vis_ch * 0.32:
-            continue
-        cx_n = (float(vreg.get("x", 0)) + float(vreg.get("width", 0)) / 2.0) / max(1.0, vis_cw)
-        cy_n = (float(vreg.get("y", 0)) + float(vreg.get("height", 0)) / 2.0) / max(1.0, vis_ch)
-        in_center_text_zone = (0.18 <= cx_n <= 0.82) and (0.14 <= cy_n <= 0.86)
-        if vreg.get("kind") != "photo" and in_center_text_zone:
-            continue
-        try:
-            vx_img = float(vreg["x"]) * (img_w / vis_cw)
-            vy_img = float(vreg["y"]) * (img_h / vis_ch)
-            vw_img = float(vreg["width"]) * (img_w / vis_cw)
-            vh_img = float(vreg["height"]) * (img_h / vis_ch)
-            ext = extract_transparent_visual_element(
-                raw_bytes,
-                x=vx_img,
-                y=vy_img,
-                width=vw_img,
-                height=vh_img,
-                paper_bg_color=paper_bg,
-                canvas_w=img_w,
-                canvas_h=img_h,
-            )
-            vis_id = vreg.get("id") or f"vis_{idx + 1}"
-            cp = ext.get("cover_patch")
-            if cp and cp.get("png_bytes"):
-                patch_url = save_asset_cb(f"vis_patch_{idx + 1}.png", cp["png_bytes"])
+    objects.extend(extracted_visual_objects)
+
+    # 3. Only generate per-region cover patches if clean_background.png failed (never double-patch!)
+    exclude_boxes = [
+        (
+            max(0, int(round(ix)) - 2),
+            max(0, int(round(iy)) - 2),
+            min(img_w, int(round(ix + iw)) + 2),
+            min(img_h, int(round(iy + ih)) + 2),
+        )
+        for _idx, _rid, _reg, ix, iy, iw, ih in convertible_items
+    ]
+
+    converted_texts = []
+    for idx, reg_id, reg, ix, iy, iw, ih in convertible_items:
+        patch_id = ""
+        if not clean_bg_created:
+            patch_id = f"patch_{reg_id}"
+            try:
+                cp = generate_clean_cover_patch(
+                    raw_bytes,
+                    x=ix,
+                    y=iy,
+                    width=iw,
+                    height=ih,
+                    mode="inpaint",
+                    canvas_w=img_w,
+                    canvas_h=img_h,
+                    pad_px=None,
+                    return_bytes=True,
+                    exclude_boxes=exclude_boxes,
+                    patch_kind="text",
+                )
+                patch_url = save_asset_cb(f"txt_patch_{idx + 1}.png", cp["png_bytes"])
                 pw_nat = int(cp.get("nat_width") or max(4, round(cp["width"])))
                 ph_nat = int(cp.get("nat_height") or max(4, round(cp["height"])))
                 objects.append({
                     "type": "image",
                     "version": "5.3.0",
-                    "id": f"vis_patch_{vis_id}",
+                    "id": patch_id,
+                    "ocrRegionId": reg_id,
                     "originX": "center",
                     "originY": "center",
                     "left": round((cp["x"] + pw_nat / 2.0) * contain_scale + off_x, 1),
@@ -708,107 +823,29 @@ def build_auto_converted_design_json(
                     "evented": False,
                     "locked": True,
                     "isTextCoverPatch": True,
-                    "layerName": f"Cover Patch: {vreg['label']}",
+                    "layerName": f"Cover Patch: {reg.get('role') or 'Text'}",
                 })
-            el_url = save_asset_cb(f"vis_el_{idx + 1}.png", ext["png_bytes"])
-            ew_nat = max(8, round(ext["width"]))
-            eh_nat = max(8, round(ext["height"]))
-            objects.append({
-                "type": "image",
-                "version": "5.3.0",
-                "id": f"vis_el_{vis_id}",
-                "originX": "center",
-                "originY": "center",
-                "left": round((ext["x"] + ew_nat / 2.0) * contain_scale + off_x, 1),
-                "top": round((ext["y"] + eh_nat / 2.0) * contain_scale + off_y, 1),
-                "width": ew_nat,
-                "height": eh_nat,
-                "scaleX": round(contain_scale, 4),
-                "scaleY": round(contain_scale, 4),
-                "crossOrigin": "anonymous",
-                "src": el_url,
-                "opacity": 1,
-                "selectable": True,
-                "evented": True,
-                "isDecorativeElement": vreg["kind"] == "decor",
-                "layerRole": "photo_placeholder" if vreg["kind"] == "photo" else "decor_element",
-                "layerName": vreg["label"],
-            })
-            extracted_visuals.append(vreg)
-        except Exception as exc:
-            visual_extraction_errors.append(f"Visual region {vreg.get('id') or idx + 1} could not be extracted: {exc}")
-            continue
+            except Exception as exc:
+                patch_id = ""
+                reconstruction_errors.append(f"Text cover patch for region {reg_id} failed: {exc}")
 
-    # 2. Reconstruct background behind OCR text regions & place independent editable Textboxes (1:1, stable IDs)
-    exclude_boxes = [
-        (
-            max(0, int(round(float(r["x"]) * sx_to_img)) - 2),
-            max(0, int(round(float(r["y"]) * sy_to_img)) - 2),
-            min(img_w, int(round((float(r["x"]) + float(r["width"])) * sx_to_img)) + 2),
-            min(img_h, int(round((float(r["y"]) + float(r["height"])) * sy_to_img)) + 2),
-        )
-        for r in ocr_regions
-    ]
-
-    converted_texts = []
-    review_items = []
-    for idx, reg in enumerate(ocr_regions):
-        reg_id = reg.get("id") or f"ocr_{idx + 1}"
-        ix = float(reg["x"]) * sx_to_img
-        iy = float(reg["y"]) * sy_to_img
-        iw = float(reg["width"]) * sx_to_img
-        ih = float(reg["height"]) * sy_to_img
-        patch_id = f"patch_{reg_id}"
-        try:
-            cp = generate_clean_cover_patch(
-                raw_bytes,
-                x=ix,
-                y=iy,
-                width=iw,
-                height=ih,
-                mode="inpaint",
-                canvas_w=img_w,
-                canvas_h=img_h,
-                pad_px=None,
-                return_bytes=True,
-                exclude_boxes=exclude_boxes,
-            )
-            patch_url = save_asset_cb(f"txt_patch_{idx + 1}.png", cp["png_bytes"])
-            pw_nat = int(cp.get("nat_width") or max(4, round(cp["width"])))
-            ph_nat = int(cp.get("nat_height") or max(4, round(cp["height"])))
-            objects.append({
-                "type": "image",
-                "version": "5.3.0",
-                "id": patch_id,
-                "ocrRegionId": reg_id,
-                "originX": "center",
-                "originY": "center",
-                "left": round((cp["x"] + pw_nat / 2.0) * contain_scale + off_x, 1),
-                "top": round((cp["y"] + ph_nat / 2.0) * contain_scale + off_y, 1),
-                "width": pw_nat,
-                "height": ph_nat,
-                "scaleX": round(contain_scale, 4),
-                "scaleY": round(contain_scale, 4),
-                "crossOrigin": "anonymous",
-                "src": patch_url,
-                "opacity": 1,
-                "selectable": False,
-                "evented": False,
-                "locked": True,
-                "isTextCoverPatch": True,
-                "layerName": f"Cover Patch: {reg.get('role') or 'Text'}",
-            })
-        except Exception as exc:
-            reconstruction_errors.append(f"Text cover patch for region {reg_id} failed: {exc}")
-
-        font_sz = max(10.0, float(reg.get("font_size") or 18.0) * min(sx_to_img, sy_to_img) * contain_scale)
+        nat_font_sz = float(reg.get("font_size") or 18.0) / max(1e-6, ocr_sy)
+        font_sz = max(10.0, round(nat_font_sz * contain_scale, 1))
         role = reg.get("role") or "Text Region"
-        font_fam = _choose_font_for_role(role, cat_slug, font_sz)
+        font_fam = reg.get("font_family") or _choose_font_for_role(role, cat_slug, font_sz)
+        disp_x = ix * contain_scale + off_x
+        disp_y = iy * contain_scale + off_y
         disp_reg_w = iw * contain_scale
         disp_reg_h = ih * contain_scale
-        box_w = max(80.0, disp_reg_w * 1.28)
-        cx_box = ix * contain_scale + off_x + disp_reg_w / 2.0
-        cy_box = iy * contain_scale + off_y + disp_reg_h / 2.0
+        text_align = reg.get("text_align") or "center"
+        box_w = max(64.0, disp_reg_w * 1.18)
+        if text_align == "left":
+            cx_box = disp_x + box_w / 2.0
+        elif text_align == "right":
+            cx_box = disp_x + disp_reg_w - box_w / 2.0
+        else:
+            cx_box = disp_x + disp_reg_w / 2.0
+        cy_box = disp_y + disp_reg_h / 2.0
         needs_rev = bool(reg.get("needs_review"))
 
         existing_tb = _find_matching_existing_text(existing_objs, reg_id, cx_box, cy_box)
@@ -827,9 +864,11 @@ def build_auto_converted_design_json(
             tb_fill,
             obj_id=f"text_{reg_id}",
             ocrRegionId=reg_id,
-            coverPatchId=patch_id,
-            fontWeight="700" if any(k in role.lower() for k in ("heading", "couple", "honoree", "date")) else "500",
-            textAlign=reg.get("text_align") or "center",
+            coverPatchId=patch_id or None,
+            fontWeight=reg.get("font_weight") or ("700" if any(k in role.lower() for k in ("heading", "couple", "honoree", "date")) else "500"),
+            textAlign=text_align,
+            lineHeight=reg.get("line_height", 1.18),
+            charSpacing=reg.get("char_spacing", 0),
             layerRole=role.lower().replace(" ", "_").replace("/", "_"),
             ocrConfidence=reg.get("confidence", 0.8),
             needsReview=needs_rev,
@@ -846,12 +885,14 @@ def build_auto_converted_design_json(
         "auto_converted_from_flattened": True,
         "original_flattened_url": img_url,
         "clean_background_url": bg_src_url,
+        "clean_background_applied": clean_bg_created,
         "ocr_regions": ocr_regions,
         "visual_regions": extracted_visuals,
         "review_items": review_items,
         "paper_bg_color": paper_bg,
         "background_reconstruction_errors": reconstruction_errors,
         "visual_extraction_errors": visual_extraction_errors,
+        "converted_text_count": len(converted_texts),
     }
     return {
         "version": "5.3.0",
@@ -959,7 +1000,8 @@ def build_raster_template_design_json(
         "ocr_available": ocr_available,
         "ocr_engine": ocr_res.get("engine", ""),
         "ocr_error": ocr_res.get("error", "") if not ocr_available else "",
-        "detected_text_count": len(ocr_regions),
+        "detected_text_count": int(defaults.get("converted_text_count") if "converted_text_count" in defaults else len(ocr_regions)),
+        "raw_ocr_count": len(ocr_regions),
         "detected_visual_count": detected_visual_count,
         "manual_review_required": manual_review_required,
         "manual_review_reason": manual_review_reason,

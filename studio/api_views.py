@@ -856,6 +856,25 @@ def _resolve_studio_image_bytes(payload):
     return None
 
 
+def _parse_image_rect(payload):
+    rect = payload.get("image_rect")
+    if not isinstance(rect, dict):
+        return None
+    try:
+        rw = float(rect.get("width") or 0)
+        rh = float(rect.get("height") or 0)
+        if rw > 1 and rh > 1:
+            return {
+                "x": float(rect.get("x") or 0),
+                "y": float(rect.get("y") or 0),
+                "width": rw,
+                "height": rh,
+            }
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
 @require_POST
 def api_ocr_detect(request):
     """Detect text regions (with bounding boxes and color sampling) on a flattened image."""
@@ -877,8 +896,25 @@ def api_ocr_detect(request):
         target_w = None
         target_h = None
 
+    cat_slug = str(payload.get("category_slug") or "").strip()
+    if not cat_slug and payload.get("template_id"):
+        try:
+            tpl = InvitationTemplate.objects.select_related("category").filter(pk=int(payload["template_id"])).first()
+            if tpl and tpl.category:
+                cat_slug = tpl.category.slug
+        except (TypeError, ValueError):
+            pass
+
+    image_rect = _parse_image_rect(payload)
+
     try:
-        result = detect_image_text_regions(raw_bytes, target_width=target_w, target_height=target_h)
+        result = detect_image_text_regions(
+            raw_bytes,
+            target_width=target_w,
+            target_height=target_h,
+            category_slug=cat_slug,
+            image_rect=image_rect,
+        )
         return JsonResponse(result)
     except Exception as exc:
         return JsonResponse({"error": f"OCR analysis failed: {exc}"}, status=400)
@@ -902,6 +938,7 @@ def api_erase_regions(request):
 
     canvas_w = payload.get("canvas_width")
     canvas_h = payload.get("canvas_height")
+    image_rect = _parse_image_rect(payload)
     patches = []
     for reg in regions[:40]:
         if not isinstance(reg, dict):
@@ -917,6 +954,8 @@ def api_erase_regions(request):
                 color=reg.get("color"),
                 canvas_w=canvas_w,
                 canvas_h=canvas_h,
+                image_rect=image_rect,
+                patch_kind=str(reg.get("patch_kind") or "text"),
             )
             patch["id"] = reg.get("id") or ""
             patches.append(patch)
@@ -938,6 +977,7 @@ def api_extract_region(request):
     if not raw_bytes:
         return JsonResponse({"error": "Could not load source image."}, status=400)
 
+    image_rect = _parse_image_rect(payload)
     try:
         res = extract_image_region(
             raw_bytes,
@@ -949,6 +989,7 @@ def api_extract_region(request):
             canvas_w=payload.get("canvas_width"),
             canvas_h=payload.get("canvas_height"),
             include_cover_patch=bool(payload.get("include_cover_patch", True)),
+            image_rect=image_rect,
         )
         return JsonResponse(res)
     except Exception as exc:

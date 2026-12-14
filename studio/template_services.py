@@ -242,6 +242,20 @@ def _unique_slug(model_cls, title, fallback="template"):
     return candidate
 
 
+def _clamp_dims_preserve_aspect(w, h, max_side=4000, min_side=120):
+    w = max(1, int(w or 500))
+    h = max(1, int(h or 700))
+    if max(w, h) > max_side:
+        s = max_side / float(max(w, h))
+        w = round(w * s)
+        h = round(h * s)
+    if min(w, h) < min_side:
+        s = min_side / float(min(w, h))
+        w = round(w * s)
+        h = round(h * s)
+    return max(min_side, min(max_side, int(w))), max(min_side, min(max_side, int(h)))
+
+
 def _make_image_thumbnail_bytes(raw_bytes, ext=".png", max_side=460):
     img = Image.open(io.BytesIO(raw_bytes))
     img = ImageOps.exif_transpose(img)
@@ -656,8 +670,7 @@ def create_uploaded_template(
                 with Image.open(io.BytesIO(primary_bytes)) as im_probe:
                     im_probe = ImageOps.exif_transpose(im_probe)
                     ew, eh = im_probe.size
-                pre_cw = max(120, min(4000, int(ew or 500)))
-                pre_ch = max(120, min(4000, int(eh or 700)))
+                pre_cw, pre_ch = _clamp_dims_preserve_aspect(ew or 500, eh or 700)
                 pre_ocr_res = detect_image_text_regions(primary_bytes, target_width=pre_cw, target_height=pre_ch)
                 pre_ocr_hint = " ".join(r.get("text", "") for r in (pre_ocr_res.get("regions") or []) if r.get("text")).strip()
             except Exception as exc:
@@ -1011,8 +1024,7 @@ def create_uploaded_template(
             pass
 
     # Clamp canvas dimensions to studio range while preserving aspect ratio
-    cw = max(120, min(4000, int(img_w or 500)))
-    ch = max(120, min(4000, int(img_h or 700)))
+    cw, ch = _clamp_dims_preserve_aspect(img_w or 500, img_h or 700)
     if isinstance(parsed_json, dict):
         if isinstance(parsed_json.get("width"), (int, float)):
             cw = max(120, min(4000, int(parsed_json["width"])))
@@ -1124,8 +1136,9 @@ def create_uploaded_template(
                         category_slug=chosen_cat.slug,
                     )
                 else:
+                    ocr_h_ref = float(pre_ocr_res.get("canvas_height") or ch or 1.0)
                     for region in pre_ocr_res.get("regions") or []:
-                        cy_ratio = (float(region.get("y") or 0) + float(region.get("height") or 0) / 2.0) / max(1.0, float(ch))
+                        cy_ratio = (float(region.get("y") or 0) + float(region.get("height") or 0) / 2.0) / max(1.0, ocr_h_ref)
                         region["role"] = _infer_universal_region_role(
                             region.get("text", ""), cy_ratio, category_slug=chosen_cat.slug
                         )

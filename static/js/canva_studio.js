@@ -7,7 +7,7 @@
   const CUSTOM_KEYS = [
     "id", "ocrRegionId", "coverPatchId",
     "layerName", "layerRole", "locked", "isFrame", "frameShape", "isVector",
-    "isBackgroundArt", "isFlattenedOriginal", "isTextCoverPatch", "isBackgroundTexture",
+    "isBackgroundArt", "isFlattenedOriginal", "cleanBackgroundApplied", "isTextCoverPatch", "isBackgroundTexture",
     "isBorderFrame", "isDecorativeElement", "isProceduralFrame", "frameStyleConfig",
     "isFramedPhoto", "framePhotoMeta", "curveRadius", "maskShape",
     "cropZoom", "cropOffsetX", "cropOffsetY", "needsReview", "ocrConfidence",
@@ -3342,9 +3342,10 @@
       item.dataset.idx = String(i);
 
       const label = obj.layerName || obj.type || "Layer";
+      const revMark = obj.needsReview ? ' <span title="OCR confidence low — verify text" style="color:#d97706;">&#9888;</span>' : "";
       item.innerHTML = `
         <span class="cs-layer-handle" title="Drag to reorder">&#9776;</span>
-        <span class="cs-layer-name">${label.replace(/</g, "&lt;")}</span>
+        <span class="cs-layer-name">${label.replace(/</g, "&lt;")}${revMark}</span>
         <div class="cs-layer-actions">
           <button type="button" data-act="rename" title="Rename">&#9998;</button>
           <button type="button" data-act="vis" title="Show/Hide">${obj.visible === false ? "&#128065;&#820; " : "&#128065;"}</button>
@@ -4690,23 +4691,47 @@
     );
   }
 
+  function getFlattenedImageRect(srcObj) {
+    if (!srcObj) return null;
+    const c = srcObj.getCenterPoint ? srcObj.getCenterPoint() : { x: docWidth / 2, y: docHeight / 2 };
+    const sw = srcObj.getScaledWidth ? srcObj.getScaledWidth() : (srcObj.width || docWidth) * (srcObj.scaleX || 1);
+    const sh = srcObj.getScaledHeight ? srcObj.getScaledHeight() : (srcObj.height || docHeight) * (srcObj.scaleY || 1);
+    if (!sw || !sh) return null;
+    return {
+      x: Math.round((c.x - sw / 2) * 10) / 10,
+      y: Math.round((c.y - sh / 2) * 10) / 10,
+      width: Math.round(sw * 10) / 10,
+      height: Math.round(sh * 10) / 10,
+    };
+  }
+
+  function isCleanBackgroundActive(srcObj) {
+    if (!srcObj) return false;
+    if (srcObj.cleanBackgroundApplied) return true;
+    const s = String(srcObj.src || (srcObj.getSrc ? srcObj.getSrc() : "") || "");
+    const cleanUrl = BOOT.template_config?.defaults?.clean_background_url || "";
+    return Boolean(s && (s.includes("clean_background") || (cleanUrl && s.endsWith(cleanUrl))));
+  }
+
   function getFlattenedImagePayload() {
+    const srcObj = findFlattenedSourceLayer();
+    const imageRect = getFlattenedImageRect(srcObj);
     if (BOOT.template_config?.original_flattened_url || BOOT.template_config?.preview_image_url) {
       return {
         image_url: BOOT.template_config.original_flattened_url || BOOT.template_config.preview_image_url,
         template_id: BOOT.template_id || null,
         canvas_width: docWidth,
         canvas_height: docHeight,
+        image_rect: imageRect,
       };
     }
-    const srcObj = findFlattenedSourceLayer();
     if (srcObj) {
       const s = srcObj.src || (srcObj.getSrc ? srcObj.getSrc() : "");
       if (s && s.startsWith("data:")) {
-        return { image_data_url: s, canvas_width: docWidth, canvas_height: docHeight };
+        return { image_data_url: s, canvas_width: docWidth, canvas_height: docHeight, image_rect: imageRect };
       }
       if (s) {
-        return { image_url: s, template_id: BOOT.template_id || null, canvas_width: docWidth, canvas_height: docHeight };
+        return { image_url: s, template_id: BOOT.template_id || null, canvas_width: docWidth, canvas_height: docHeight, image_rect: imageRect };
       }
     }
     return null;
@@ -4813,6 +4838,7 @@
           <label style="display:flex;align-items:center;gap:5px;cursor:pointer;">
             <input type="checkbox" class="ocr-chk" ${reg.checked && !reg.converted ? "checked" : ""} ${reg.converted ? "disabled" : ""}>
             <span class="cs-ocr-role">${reg.role || "Text"}</span>
+            ${reg.needs_review && !reg.converted ? '<span style="color:#b45309;font-size:10px;font-weight:700;">Review</span>' : ""}
           </label>
           <span style="color:#6c6259;font-size:10px;">${Math.round(reg.width)}&times;${Math.round(reg.height)}</span>
         </div>
@@ -4860,16 +4886,22 @@
         height: Math.max(12, Number(r.height || 24)),
         font_size: Number(r.font_size || 18),
         font_family: r.font_family || "",
+        font_weight: r.font_weight || "",
         text_align: r.text_align || "center",
+        line_height: Number(r.line_height || 1.18),
+        char_spacing: Number(r.char_spacing || 0),
         bg_color: r.bg_color || "#fbf6ee",
         text_color: r.text_color || "#3c2a1e",
         role: r.role || "Text Region",
+        needs_review: Boolean(r.needs_review),
+        skip_auto_convert: Boolean(r.skip_auto_convert),
+        confidence: r.confidence,
       };
       const existing = findExistingLayerForRegion(regObj);
       const alreadyConverted = Boolean(existing.hasText);
       return {
         ...regObj,
-        checked: !alreadyConverted,
+        checked: !alreadyConverted && !regObj.skip_auto_convert,
         converted: alreadyConverted,
       };
     });
@@ -4928,23 +4960,34 @@
     const srcPayload = getFlattenedImagePayload();
     const srcObj = findFlattenedSourceLayer();
     const baseIdx = srcObj ? canvas.getObjects().indexOf(srcObj) : -1;
+    const bgAlreadyCleaned = isCleanBackgroundActive(srcObj);
+
+    const regionsNeedingPatch = list.filter((r) => {
+      if (coverMode === "none") return false;
+      const existing = findExistingLayerForRegion(r);
+      if (existing.hasPatch) return false;
+      // Avoid double-patching regions that were already cleanly inpainted into clean_background.png
+      const alreadyInCleanBg = bgAlreadyCleaned && !String(r.id || "").startsWith("manual_") && !r.skip_auto_convert;
+      return !alreadyInCleanBg;
+    });
 
     showLoading(`Converting ${list.length} region(s) to editable layers...`);
     try {
       let patchesById = {};
-      if (coverMode !== "none" && srcPayload) {
+      if (regionsNeedingPatch.length && srcPayload) {
         const resp = await fetch("/api/studio/erase-regions/", {
           method: "POST",
           headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
           body: JSON.stringify({
             ...srcPayload,
-            regions: list.map((r) => ({
+            regions: regionsNeedingPatch.map((r) => ({
               id: r.id,
               x: r.x,
               y: r.y,
               width: r.width,
               height: r.height,
               mode: coverMode,
+              patch_kind: "text",
               color: r.bg_color,
             })),
           }),
@@ -4957,8 +5000,9 @@
 
       for (const reg of list) {
         const existing = findExistingLayerForRegion(reg);
-        const patchId = `patch_${reg.id}`;
-        if (!existing.hasPatch) {
+        const needPatch = regionsNeedingPatch.some((p) => p.id === reg.id);
+        const patchId = needPatch ? `patch_${reg.id}` : "";
+        if (needPatch && !existing.hasPatch) {
           const patch = patchesById[reg.id];
           if (patch && patch.data_url) {
             try {
@@ -5005,23 +5049,31 @@
 
         if (!existing.hasText) {
           const roleLower = String(reg.role || "").toLowerCase();
-          const tb = new fabric.Textbox(reg.text || "Editable Text", {
+          const align = reg.text_align || "center";
+          const boxW = Math.max(64, reg.width * 1.18);
+          let cxBox = reg.x + reg.width / 2;
+          if (align === "left") cxBox = reg.x + boxW / 2;
+          else if (align === "right") cxBox = reg.x + reg.width - boxW / 2;
+          const tbOpts = {
             id: `text_${reg.id}`,
             ocrRegionId: reg.id,
-            coverPatchId: patchId,
-            left: reg.x + reg.width / 2,
+            left: cxBox,
             top: reg.y + reg.height / 2,
-            width: Math.max(80, reg.width * 1.25),
+            width: boxW,
             originX: "center",
             originY: "center",
-            textAlign: reg.text_align || "center",
+            textAlign: align,
             fontFamily: reg.font_family || (roleLower.includes("heading") ? "Playfair Display" : "DM Sans"),
-            fontSize: Math.max(10, Math.round(reg.font_size || reg.height * 0.84)),
-            fontWeight: (roleLower.includes("date") || roleLower.includes("couple") || roleLower.includes("honoree") || roleLower.includes("heading")) ? "700" : "500",
+            fontSize: Math.max(10, Math.round(reg.font_size || reg.height * 0.9)),
+            fontWeight: reg.font_weight || ((roleLower.includes("date") || roleLower.includes("couple") || roleLower.includes("honoree") || roleLower.includes("heading")) ? "700" : "500"),
+            lineHeight: reg.line_height || 1.18,
+            charSpacing: reg.char_spacing || 0,
             fill: reg.text_color || "#3c2a1e",
             layerName: reg.role || "Converted Text",
             layerRole: roleLower.replace(/[\s/]+/g, "_"),
-          });
+          };
+          if (patchId) tbOpts.coverPatchId = patchId;
+          const tb = new fabric.Textbox(reg.text || "Editable Text", tbOpts);
           tb.initDimensions();
           canvas.add(tb);
         }
@@ -5139,7 +5191,7 @@
       const resp = await fetch("/api/studio/erase-regions/", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-CSRFToken": csrfToken },
-        body: JSON.stringify({ ...srcPayload, regions: [{ id: "erase_1", ...box, mode: "inpaint" }] }),
+        body: JSON.stringify({ ...srcPayload, regions: [{ id: "erase_1", ...box, mode: "inpaint", patch_kind: "area" }] }),
       });
       if (resp.ok) {
         const data = await resp.json();
