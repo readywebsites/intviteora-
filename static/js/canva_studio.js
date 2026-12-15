@@ -508,6 +508,19 @@
   canvas.on("selection:created", () => { renderLayers(); updateInspector(); });
   canvas.on("selection:updated", () => { renderLayers(); updateInspector(); });
   canvas.on("selection:cleared", () => { renderLayers(); updateInspector(); });
+  canvas.on("mouse:dblclick", (opt) => {
+    if (isPanningMode || manualDrawMode) return;
+    const t = opt?.target;
+    if (t && isTextObj(t) && !t.locked) {
+      t.set({ selectable: true, evented: true, editable: true });
+      canvas.setActiveObject(t);
+      if (typeof t.enterEditing === "function" && !t.isEditing) {
+        t.enterEditing();
+        if (typeof t.selectAll === "function") t.selectAll();
+      }
+      canvas.requestRenderAll();
+    }
+  });
 
   // =========================================================================
   // ZOOM & PAN (NATIVE FABRIC ZOOM FOR CRISP RENDERING & ZERO CLIPPING)
@@ -4295,9 +4308,26 @@
         await new Promise((res) => {
           canvas.loadFromJSON(normalized, () => {
             try {
+              const bgs = [];
+              const patches = [];
+              const fgTexts = [];
               canvas.getObjects().forEach((o) => {
+                if (o.isBackgroundArt && o.isFlattenedOriginal && o.locked !== false) {
+                  o.set({ locked: true, selectable: false, evented: false });
+                }
                 if (o.locked) o.set({ selectable: false, evented: false });
-                if (isTextObj(o) && (!o.styles || typeof o.styles !== "object")) o.styles = {};
+                if (isTextObj(o)) {
+                  if (!o.styles || typeof o.styles !== "object") o.styles = {};
+                  if (!o.locked) {
+                    o.set({ selectable: true, evented: true, editable: true });
+                    o.setCoords?.();
+                  }
+                  fgTexts.push(o);
+                } else if (o.isTextCoverPatch) {
+                  patches.push(o);
+                } else if (o.isBackgroundArt || o.isProceduralFrame) {
+                  bgs.push(o);
+                }
                 if (o.type === "image") {
                   const el = typeof o.getElement === "function" ? o.getElement() : o._element;
                   if (!el || !o.width || !o.height || (el.naturalWidth === 0 && !String(o.src || "").startsWith("data:"))) {
@@ -4305,6 +4335,11 @@
                   }
                 }
               });
+              // Guarantee background -> patches -> foreground text stacking order so text is never buried
+              let zIdx = 0;
+              bgs.forEach((o) => { canvas.moveTo(o, zIdx++); });
+              patches.forEach((o) => { canvas.moveTo(o, zIdx++); });
+              fgTexts.forEach((o) => { canvas.bringToFront(o); o.setCoords?.(); });
               refreshAllTextDimensions();
             } catch (err) {
               callbackError = err;

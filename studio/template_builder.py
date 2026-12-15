@@ -3,7 +3,7 @@ import os
 import re
 import statistics
 import xml.etree.ElementTree as ET
-from PIL import Image
+from PIL import Image, ImageOps
 
 from .ocr_service import (
     _to_image_coords,
@@ -903,6 +903,35 @@ def build_auto_converted_design_json(
     }, defaults
 
 
+def _has_clean_blank_center_for_text(raw_bytes):
+    """
+    Return True when the central writing area (22%-78% X, 20%-80% Y) is uniform background paper
+    (e.g., blank floral border frames) rather than baked printed typography or busy illustrations.
+    """
+    if not raw_bytes:
+        return False
+    try:
+        with Image.open(io.BytesIO(raw_bytes)) as im:
+            im = ImageOps.exif_transpose(im).convert("RGB")
+            w, h = im.size
+            if w < 40 or h < 40:
+                return False
+            crop = im.crop((int(w * 0.22), int(h * 0.20), int(w * 0.78), int(h * 0.80)))
+            crop.thumbnail((100, 140), Image.Resampling.BILINEAR)
+            px = list(crop.getdata())
+            if not px:
+                return False
+            med_r = statistics.median(p[0] for p in px)
+            med_g = statistics.median(p[1] for p in px)
+            med_b = statistics.median(p[2] for p in px)
+            diffs = [abs(p[0] - med_r) + abs(p[1] - med_g) + abs(p[2] - med_b) for p in px]
+            mad = statistics.median(diffs)
+            high_ratio = sum(1 for d in diffs if d > 38) / max(1, len(diffs))
+            return mad <= 16.0 and high_ratio <= 0.22
+    except Exception:
+        return False
+
+
 def build_raster_template_design_json(
     tpl,
     raw_bytes,
@@ -925,6 +954,7 @@ def build_raster_template_design_json(
         )
 
     ocr_regions = ocr_res.get("regions") or []
+    ocr_available = bool(ocr_res.get("ocr_available"))
     visual_res = {"visual_regions": [], "canvas_width": canvas_w, "canvas_height": canvas_h}
     visual_error = ""
     try:
@@ -950,57 +980,113 @@ def build_raster_template_design_json(
             save_asset_cb,
             existing_canvas_json=existing_canvas_json,
         )
-        if not ocr_regions:
-            category_json, category_defaults = build_editable_design_json_for_template(
-                tpl, include_photo_frame=False
-            )
-            category_text = [
-                obj
-                for obj in (category_json.get("objects") or [])
-                if isinstance(obj, dict)
-                and str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
-            ]
-            canvas_json["objects"] = deduplicate_canvas_objects(
-                list(canvas_json.get("objects") or []) + category_text
-            )
-            defaults.update(category_defaults)
-        processing_mode = "auto_ocr_reconstructed" if ocr_regions else "auto_visual_reconstructed"
-    else:
+        converted_cnt = int(defaults.get("converted_text_count") or 0)
+        if ocr_regions and converted_cnt > 0:
+            processing_mode = "auto_ocr_reconstructed"
+        elif detected_visual_count and not ocr_regions:
+            processing_mode = "auto_visual_reconstructed"
+            defaults["template_mode"] = "flattened"
+        else:
+            processing_mode = "preserved_flattened"
+            defaults["template_mode"] = "flattened"
+    elif ocr_available and _has_clean_blank_center_for_text(raw_bytes):
+        # Confirmed textless blank frame artwork -> safe to layer category copy inside empty writing zone
         canvas_json, defaults = build_editable_design_json_for_template(
             tpl, include_photo_frame=False
         )
         processing_mode = "category_layered"
+        text_cnt = len([
+            o for o in (canvas_json.get("objects") or [])
+            if isinstance(o, dict) and str(o.get("type") or "").lower() in {"textbox", "i-text", "text"}
+        ])
+        defaults["converted_text_count"] = text_cnt
+    else:
+        img_w = nat_w or canvas_w
+        img_h = nat_h or canvas_h
+        off_x, off_y, contain_scale, _, _, _ = compute_image_placement(
+            img_w, img_h, canvas_w=canvas_w, canvas_h=canvas_h
+        )
+        paper_bg = (visual_res or {}).get("paper_bg_color") or sample_dominant_background_hex(raw_bytes)
+        objects = []
+        if img_url:
+            objects.append({
+                "type": "image",
+                "version": "5.3.0",
+                "id": f"bg_art_{tpl.id or tpl.slug}",
+                "originX": "center",
+                "originY": "center",
+                "left": round(canvas_w / 2.0, 1),
+                "top": round(canvas_h / 2.0, 1),
+                "width": img_w,
+                "height": img_h,
+                "scaleX": round(contain_scale, 4),
+                "scaleY": round(contain_scale, 4),
+                "crossOrigin": "anonymous",
+                "src": img_url,
+                "opacity": 1,
+                "selectable": False,
+                "evented": False,
+                "locked": True,
+                "isBackgroundArt": True,
+                "isFlattenedOriginal": True,
+                "cleanBackgroundApplied": False,
+                "layerName": "Original Invitation Image",
+            })
+        canvas_json = {
+            "version": "5.3.0",
+            "width": int(canvas_w),
+            "height": int(canvas_h),
+            "background": "#ffffff",
+            "objects": objects,
+        }
+        defaults = {
+            "template_mode": "flattened",
+            "auto_converted_from_flattened": False,
+            "original_flattened_url": img_url,
+            "clean_background_url": img_url,
+            "clean_background_applied": False,
+            "ocr_regions": [],
+            "visual_regions": [],
+            "review_items": [],
+            "paper_bg_color": paper_bg,
+            "converted_text_count": 0,
+        }
+        processing_mode = "preserved_flattened"
 
     review_items = list(defaults.get("review_items") or [])
     reconstruction_errors = list(defaults.get("background_reconstruction_errors") or [])
     visual_errors = list(defaults.get("visual_extraction_errors") or [])
     if visual_error:
         visual_errors.append(visual_error)
-    ocr_available = bool(ocr_res.get("ocr_available"))
+    converted_text_count = int(defaults.get("converted_text_count") or 0)
     manual_review_required = bool(
         not ocr_available
-        or not ocr_regions
+        or (not ocr_regions and processing_mode != "category_layered")
+        or converted_text_count == 0
         or review_items
         or reconstruction_errors
         or visual_errors
     )
     if not ocr_available:
-        manual_review_reason = "OCR was unavailable; verify all text and artwork in the Builder."
-    elif not ocr_regions:
-        manual_review_reason = "No text regions were detected; verify the uploaded artwork in the Builder."
+        manual_review_reason = "OCR was unavailable; original artwork was preserved without placeholder text overlap. Use Convert -> Erase & Add Text manually."
+    elif not ocr_regions and processing_mode == "category_layered":
+        manual_review_reason = "Blank frame detected with no printed text; verify layered text placement in the Builder."
+    elif not ocr_regions or converted_text_count == 0:
+        manual_review_reason = "No confident printed text could be extracted; original artwork was preserved as flattened for manual conversion."
     elif review_items:
         manual_review_reason = "Review low-confidence OCR text before publishing."
     elif reconstruction_errors or visual_errors:
         manual_review_reason = "Some image regions could not be reconstructed automatically."
     else:
         manual_review_reason = ""
+    effective_mode = "editable" if (processing_mode == "category_layered" or (ocr_regions and converted_text_count > 0)) else "flattened"
     defaults.update({
-        "template_mode": "editable",
+        "template_mode": effective_mode,
         "processing_mode": processing_mode,
         "ocr_available": ocr_available,
         "ocr_engine": ocr_res.get("engine", ""),
         "ocr_error": ocr_res.get("error", "") if not ocr_available else "",
-        "detected_text_count": int(defaults.get("converted_text_count") if "converted_text_count" in defaults else len(ocr_regions)),
+        "detected_text_count": len(ocr_regions) if ocr_regions else 0,
         "raw_ocr_count": len(ocr_regions),
         "detected_visual_count": detected_visual_count,
         "manual_review_required": manual_review_required,
@@ -1210,8 +1296,9 @@ def build_editable_design_json_for_template(tpl, include_photo_frame=False):
             "crossOrigin": "anonymous",
             "src": img_url,
             "opacity": 1,
-            "selectable": True,
-            "evented": True,
+            "selectable": False,
+            "evented": False,
+            "locked": True,
             "isBackgroundArt": True,
             "isFlattenedOriginal": True,
             "layerName": "Original Invitation Image",
@@ -1561,7 +1648,7 @@ def reprocess_template_design_json(tpl, save_asset_cb=None, force_reocr=False):
     existing_objects = existing_cjson.get("objects") if isinstance(existing_cjson.get("objects"), list) else []
     single_image = is_single_image_canvas(existing_cjson)
 
-    if tpl.has_editable_design_json() and not single_image:
+    if not force_reocr and tpl.has_editable_design_json() and not single_image:
         cjson_copy = dict(existing_cjson)
         if isinstance(cjson_copy.get("objects"), list):
             cjson_copy["objects"] = deduplicate_canvas_objects(existing_objects)

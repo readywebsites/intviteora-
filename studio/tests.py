@@ -2057,10 +2057,14 @@ class UniversalAutomaticTemplateSystemTests(TestCase):
         self.assertTrue(report["manual_review_required"])
         self.assertEqual(report["ocr_error"], "OCR engine unavailable")
         template = InvitationTemplate.objects.get(title="OCR Review Needed")
-        self.assertTrue(any(
+        self.assertEqual(template.get_template_mode(), "flattened")
+        # Must NOT dump 9 generic placeholder textboxes on top of uncleaned image when OCR is unavailable
+        self.assertFalse(any(
             str(obj.get("type") or "").lower() in {"textbox", "i-text", "text"}
             for obj in template.canvas_json["objects"]
         ))
+        self.assertTrue(template.canvas_json["objects"][0].get("locked"))
+        self.assertFalse(template.canvas_json["objects"][0].get("selectable"))
 
     def test_universal_upload_wedding_jpg_birthday_jpg_engagement_png_svg_and_review(self):
         with tempfile.TemporaryDirectory() as tmp_media, self._override_media_ctx(tmp_media):
@@ -3173,6 +3177,86 @@ class AdminUploadJsonResponseContractTests(TestCase):
             self.assertEqual(r_rev_missing.status_code, 404)
             self.assertIn("application/json", r_rev_missing["Content-Type"])
             self.assertFalse(r_rev_missing.json()["ok"])
+
+
+class Template55OverlapAndEditabilityFixTests(TestCase):
+    def setUp(self):
+        from .category_detector import ensure_supported_categories
+
+        ensure_supported_categories()
+
+    def test_template55_failed_ocr_and_reprocess_avoid_placeholder_overlap(self):
+        from django.contrib.auth import get_user_model
+        from django.core.files.uploadedfile import SimpleUploadedFile
+        from .ocr_service import _score_ocr_region
+        from .template_builder import reprocess_template_design_json
+
+        # Garbled cursive tokens with unmatched parenthesis from small images must be skipped
+        conf_g, needs_g, _, _, skip_g = _score_ocr_region("(Mdmga", 131, 95, 29, 350)
+        self.assertLess(conf_g, 0.60)
+        self.assertTrue(needs_g)
+        self.assertTrue(skip_g)
+
+        buf = io.BytesIO()
+        Image.new("RGB", (350, 350), "#ede6d6").save(buf, format="JPEG")
+        raw_jpg = buf.getvalue()
+
+        with tempfile.TemporaryDirectory() as tmp_media, override_settings(
+            MEDIA_ROOT=tmp_media,
+            MEDIA_URL="/media/",
+            STORAGES={
+                "default": {
+                    "BACKEND": "django.core.files.storage.FileSystemStorage",
+                    "OPTIONS": {"location": tmp_media, "base_url": "/media/"},
+                },
+                "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+            },
+        ):
+            admin_user = get_user_model().objects.create_superuser("t55_adm", "t55@inviteora.test", "Pass123!")
+            self.client.force_login(admin_user)
+
+            # Simulate Linux server without Tesseract OCR (exact Template 55 condition)
+            no_tesseract = {"ocr_available": False, "regions": [], "error": "Tesseract OCR is not installed or not on PATH."}
+            with patch("studio.template_services.detect_image_text_regions", return_value=no_tesseract):
+                r = self.client.post(
+                    reverse("admin:admin_template_upload"),
+                    data={
+                        "category": "auto",
+                        "status": "published",
+                        "template_file": SimpleUploadedFile("71muLHkBwWL._UF350,350_QL80_.jpg", raw_jpg, content_type="image/jpeg"),
+                    },
+                    HTTP_X_REQUESTED_WITH="XMLHttpRequest",
+                )
+            self.assertEqual(r.status_code, 200)
+            data = r.json()
+            rep = data["processing_report"]
+            self.assertEqual(rep["processing_status"], "Manual Review Required")
+            self.assertEqual(rep["detected_text_count"], 0)
+            tpl = InvitationTemplate.objects.get(pk=data["result_row"]["id"])
+            self.assertEqual(tpl.get_template_mode(), "flattened")
+            self.assertTrue(tpl.get_design_config()["is_flattened"])
+            objs = tpl.canvas_json["objects"]
+            self.assertEqual(len([o for o in objs if o.get("type") == "textbox"]), 0)
+            self.assertFalse(objs[0]["selectable"])
+            self.assertTrue(objs[0]["locked"])
+
+            # Verify reprocess_template_design_json(force_reocr=True) repairs legacy Template 55 structure
+            tpl.default_data["template_mode"] = "editable"
+            tpl.canvas_json = {
+                "version": "5.3.0",
+                "width": 350,
+                "height": 350,
+                "objects": [
+                    {"type": "image", "src": tpl.preview_image.url, "selectable": True, "evented": True, "isBackgroundArt": True, "isFlattenedOriginal": True},
+                    {"type": "textbox", "text": "YOU ARE INVITED", "left": 175, "top": 100, "width": 196, "fontSize": 10},
+                ],
+            }
+            tpl.save()
+            with patch("studio.template_builder.detect_image_text_regions", return_value=no_tesseract):
+                reprocess_template_design_json(tpl, force_reocr=True)
+            self.assertEqual(tpl.get_template_mode(), "flattened")
+            self.assertEqual(len([o for o in tpl.canvas_json["objects"] if o.get("type") == "textbox"]), 0)
+
 
 
 

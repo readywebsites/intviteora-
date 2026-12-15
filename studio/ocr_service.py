@@ -274,6 +274,12 @@ def _score_ocr_region(text, rx, rw, rh, img_w):
             if re.search(r"[a-z]{2,}\.[a-z]{2,}", tok) and not re.match(r"^(a\.m\.|p\.m\.)$", tok, re.IGNORECASE):
                 looks_garbled_fragment = True
                 break
+            if re.search(r"[A-Za-z0-9][(\[][A-Za-z]|[(\[][A-Za-z]{2,}$", tok) and tok.count("(") != tok.count(")"):
+                looks_garbled_fragment = True
+                break
+            if tok.count("[") != tok.count("]"):
+                looks_garbled_fragment = True
+                break
             if re.match(r"^[•·◦▪▫■□●○]+[A-Za-z]+$", tok):
                 has_bullet_noise = True
 
@@ -324,9 +330,11 @@ def _run_winrt_ocr_on_path(image_path):
             env=env,
             capture_output=True,
             text=True,
-            timeout=18,
+            timeout=28,
             check=False,
         )
+    except subprocess.TimeoutExpired:
+        return {"ocr_available": False, "regions": [], "error": "Windows OCR timed out after 28 seconds."}
     except Exception as exc:
         return {"ocr_available": False, "regions": [], "error": str(exc)}
 
@@ -348,7 +356,18 @@ def _run_winrt_ocr_on_path(image_path):
 
 
 def _run_tesseract_ocr_on_path(image_path):
-    executable = shutil.which(os.environ.get("INVITEORA_TESSERACT_CMD", "tesseract"))
+    cmd = os.environ.get("INVITEORA_TESSERACT_CMD", "tesseract")
+    executable = shutil.which(cmd)
+    if not executable:
+        for candidate in (
+            "/usr/bin/tesseract",
+            "/usr/local/bin/tesseract",
+            "/opt/homebrew/bin/tesseract",
+            r"C:\Program Files\Tesseract-OCR\tesseract.exe",
+        ):
+            if os.path.isfile(candidate):
+                executable = candidate
+                break
     if not executable:
         return {"ocr_available": False, "regions": [], "error": "Tesseract OCR is not installed or not on PATH."}
 
