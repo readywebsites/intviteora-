@@ -2803,13 +2803,24 @@
     const cat = document.getElementById("cs-el-cat")?.value || "all";
     const subcat = document.getElementById("cs-el-subcat")?.value || "all";
     const prem = document.getElementById("cs-el-premium")?.value || "all";
+    const sort = document.getElementById("cs-el-sort")?.value || "relevant";
+    const style = document.getElementById("cs-el-style")?.value || "all";
+    const color = document.getElementById("cs-el-color")?.value || "all";
+    const collection = document.getElementById("cs-el-collection")?.value || "all";
+    const activeMode = document.querySelector("#cs-el-mode-tabs button.active")?.dataset.mode || "all";
     const grid = document.getElementById("cs-el-grid");
     const moreBtn = document.getElementById("cs-el-more");
     const countEl = document.getElementById("cs-el-count");
     if (!grid) return;
 
     updateElementsSectionVisibility();
-    const url = `/api/assets/?type=library&q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&subcategory=${encodeURIComponent(subcat)}&premium=${encodeURIComponent(prem)}&page=${elPage}&per_page=24`;
+    let modeParams = "";
+    if (activeMode === "trending") modeParams = "&trending=1&sort=trending";
+    else if (activeMode === "popular") modeParams = "&popular=1&sort=popular";
+    else if (activeMode === "recent") modeParams = "&recent=1";
+    else if (activeMode === "favorites") modeParams = "&favorites=1";
+    const activeType = document.querySelector("#cs-el-type-tabs button.active")?.dataset.type || "library";
+    const url = `/api/assets/?type=${encodeURIComponent(activeType)}&q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&subcategory=${encodeURIComponent(subcat)}&premium=${encodeURIComponent(prem)}&sort=${encodeURIComponent(sort)}&style=${encodeURIComponent(style)}&color=${encodeURIComponent(color)}&collection=${encodeURIComponent(collection)}${modeParams}&page=${elPage}&per_page=24`;
     const resp = await fetch(url);
     const data = await resp.json();
     if (seq !== elRequestSeq) return;
@@ -2825,6 +2836,16 @@
     }
     if (countEl) countEl.textContent = `${data.total ?? 0} found`;
     if (moreBtn) moreBtn.hidden = !data.has_next;
+    if (data.tab_counts) {
+      document.querySelectorAll("#cs-el-type-tabs button").forEach((btn) => {
+        const t = btn.dataset.type;
+        if (t === "library") {
+          btn.hidden = false;
+        } else {
+          btn.hidden = !(data.tab_counts[t] > 0);
+        }
+      });
+    }
   }
 
   let elTimer;
@@ -2833,7 +2854,26 @@
     const clearBtn = document.getElementById("cs-el-clear");
     if (clearBtn) clearBtn.hidden = !elSearchInput.value.trim();
     clearTimeout(elTimer);
-    elTimer = setTimeout(() => fetchElements(true), 240);
+    elTimer = setTimeout(async () => {
+      fetchElements(true);
+      const qVal = elSearchInput.value.trim();
+      const dl = document.getElementById("cs-el-suggestions");
+      if (dl && qVal.length >= 2) {
+        try {
+          const r = await fetch(`/api/assets/suggestions/?q=${encodeURIComponent(qVal)}`);
+          const d = await r.json();
+          dl.innerHTML = (d.suggestions || []).map((s) => `<option value="${s}">`).join("");
+        } catch (_) {}
+      }
+    }, 240);
+  });
+
+  document.querySelectorAll("#cs-el-type-tabs button").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll("#cs-el-type-tabs button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      fetchElements(true);
+    });
   });
   document.getElementById("cs-el-clear")?.addEventListener("click", () => {
     if (elSearchInput) elSearchInput.value = "";
@@ -2841,6 +2881,89 @@
     if (clearBtn) clearBtn.hidden = true;
     fetchElements(true);
     elSearchInput?.focus();
+  });
+
+  // Mode tabs (All, Trending, Popular, Recent, Saved, Collections)
+  document.querySelectorAll("#cs-el-mode-tabs button").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      document.querySelectorAll("#cs-el-mode-tabs button").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      const colWrap = document.getElementById("cs-el-collection-wrap");
+      const colSel = document.getElementById("cs-el-collection");
+      if (btn.dataset.mode === "collections") {
+        if (colWrap) colWrap.hidden = false;
+        if (colSel && colSel.options.length <= 1) {
+          try {
+            const r = await fetch("/api/assets/collections/");
+            const d = await r.json();
+            (d.results || []).forEach((c) => {
+              const opt = document.createElement("option");
+              opt.value = c.slug;
+              opt.textContent = `${c.name} (${c.asset_count})`;
+              colSel.appendChild(opt);
+            });
+          } catch (_) {}
+        }
+      } else {
+        if (colWrap) colWrap.hidden = true;
+        if (colSel) colSel.value = "all";
+      }
+      fetchElements(true);
+    });
+  });
+
+  ["cs-el-sort", "cs-el-style", "cs-el-color", "cs-el-collection"].forEach((id) => {
+    document.getElementById(id)?.addEventListener("change", () => fetchElements(true));
+  });
+
+  // AI Element Generator
+  let lastAiImageUrl = "";
+  const aiBtn = document.getElementById("cs-ai-btn");
+  const aiPrompt = document.getElementById("cs-ai-prompt");
+  const aiStatus = document.getElementById("cs-ai-status");
+  const aiPreviewWrap = document.getElementById("cs-ai-preview-wrap");
+  const aiPreviewImg = document.getElementById("cs-ai-preview-img");
+  const aiAddBtn = document.getElementById("cs-ai-add-btn");
+
+  aiBtn?.addEventListener("click", async () => {
+    const prompt = (aiPrompt?.value || "").trim();
+    if (!prompt) {
+      if (aiStatus) { aiStatus.textContent = "Please enter a prompt."; aiStatus.hidden = false; }
+      return;
+    }
+    aiBtn.disabled = true;
+    if (aiStatus) { aiStatus.textContent = "Generating transparent element..."; aiStatus.hidden = false; }
+    try {
+      const csrf = document.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
+      const resp = await fetch("/api/ai/generate-element/", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+        body: JSON.stringify({ prompt, style: document.getElementById("cs-el-style")?.value || "illustration" }),
+      });
+      const data = await resp.json();
+      if (!resp.ok) throw new Error(data.error || "Generation failed");
+      lastAiImageUrl = data.image_url;
+      if (aiPreviewImg) aiPreviewImg.src = lastAiImageUrl;
+      if (aiPreviewWrap) aiPreviewWrap.hidden = false;
+      if (aiStatus) aiStatus.hidden = true;
+    } catch (err) {
+      if (aiStatus) { aiStatus.textContent = err.message; aiStatus.hidden = false; }
+    } finally {
+      aiBtn.disabled = false;
+    }
+  });
+
+  aiAddBtn?.addEventListener("click", () => {
+    if (!lastAiImageUrl || typeof fabric === "undefined") return;
+    const c = typeof getActiveCanvas === "function" ? getActiveCanvas() : window.canvas;
+    if (!c) return;
+    fabric.Image.fromURL(lastAiImageUrl, (img) => {
+      img.scaleToWidth(Math.min(240, c.getWidth() * 0.4));
+      img.set({ left: c.getWidth() / 2, top: c.getHeight() / 2, originX: "center", originY: "center" });
+      c.add(img);
+      c.setActiveObject(img);
+      c.renderAll();
+    }, { crossOrigin: "anonymous" });
   });
   document.getElementById("cs-el-cat")?.addEventListener("change", (e) => {
     const val = e.target.value;

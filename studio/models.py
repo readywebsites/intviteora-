@@ -370,11 +370,17 @@ class AssetTag(models.Model):
 class DesignAsset(models.Model):
     ASSET_TYPES = [
         ("element", "Element"),
-        ("sticker", "Sticker"),
-        ("background", "Background"),
-        ("frame", "Frame"),
-        ("photo", "Photo / Illustration"),
         ("graphic", "Graphic / Border"),
+        ("illustration", "Illustration"),
+        ("3d", "3D Element"),
+        ("photo", "Photo / Illustration"),
+        ("sticker", "Sticker"),
+        ("frame", "Frame"),
+        ("shape", "Shape"),
+        ("background", "Background"),
+        ("pattern", "Pattern / Texture"),
+        ("video", "Video"),
+        ("audio", "Audio"),
     ]
 
     name = models.CharField(max_length=140, db_index=True, verbose_name="Element name")
@@ -384,6 +390,9 @@ class DesignAsset(models.Model):
     )
     subcategory = models.ForeignKey(
         DesignSubcategory, on_delete=models.SET_NULL, null=True, blank=True, related_name="assets"
+    )
+    subcategories = models.ManyToManyField(
+        DesignSubcategory, blank=True, related_name="multi_assets", verbose_name="Additional subcategories"
     )
     tags = models.ManyToManyField(AssetTag, blank=True, related_name="assets")
     tags_text = models.CharField(max_length=400, blank=True, db_index=True, verbose_name="Tags (comma-separated)")
@@ -402,9 +411,18 @@ class DesignAsset(models.Model):
     )
     frame_shape = models.CharField(max_length=40, blank=True)
     default_color = models.CharField(max_length=20, default="#c89d54")
+    color_palette = models.CharField(max_length=60, blank=True, db_index=True, verbose_name="Color family")
+    style = models.CharField(max_length=40, blank=True, db_index=True, verbose_name="Illustration style")
+    orientation = models.CharField(max_length=20, blank=True, default="square", db_index=True)
     is_vector = models.BooleanField(default=True)
+    is_animated = models.BooleanField(default=False, db_index=True)
+    has_transparent_bg = models.BooleanField(default=True, db_index=True)
     is_premium = models.BooleanField(default=False)
     is_featured = models.BooleanField(default=False, db_index=True)
+    is_trending = models.BooleanField(default=False, db_index=True)
+    is_popular = models.BooleanField(default=False, db_index=True)
+    source_provider = models.CharField(max_length=40, default="admin", db_index=True)
+    license_info = models.CharField(max_length=160, blank=True, default="Inviteora Standard License")
     is_active = models.BooleanField(default=True)
     sort_order = models.PositiveIntegerField(default=0, verbose_name="Display order")
     use_count = models.PositiveIntegerField(default=0)
@@ -867,3 +885,89 @@ class VideoExport(models.Model):
 
     def __str__(self):
         return f"Export #{self.pk} ({self.resolution} {self.aspect_ratio} - {self.status})"
+
+
+
+class AssetCollection(models.Model):
+    name = models.CharField(max_length=140, unique=True)
+    slug = models.SlugField(max_length=160, unique=True, blank=True)
+    description = models.TextField(blank=True)
+    cover_image = models.ImageField(upload_to="design_assets/collections/", blank=True, null=True)
+    assets = models.ManyToManyField(DesignAsset, blank=True, related_name="collections")
+    is_featured = models.BooleanField(default=False, db_index=True)
+    is_active = models.BooleanField(default=True, db_index=True)
+    sort_order = models.PositiveIntegerField(default=0)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["sort_order", "-is_featured", "name"]
+
+    def save(self, *args, **kwargs):
+        if not self.slug:
+            self.slug = slugify(self.name) or f"col-{uuid.uuid4().hex[:6]}"
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.name
+
+
+class UserFavoriteAsset(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True, related_name="favorite_assets"
+    )
+    session_key = models.CharField(max_length=64, blank=True, db_index=True)
+    asset = models.ForeignKey(DesignAsset, on_delete=models.CASCADE, related_name="favorited_by")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = [("user", "asset"), ("session_key", "asset")]
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"FavAsset({self.asset_id})"
+
+
+class AssetUsage(models.Model):
+    asset = models.ForeignKey(DesignAsset, on_delete=models.CASCADE, related_name="usage_logs")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="asset_usages"
+    )
+    session_key = models.CharField(max_length=64, blank=True, db_index=True)
+    design = models.ForeignKey(
+        Design, on_delete=models.SET_NULL, null=True, blank=True, related_name="asset_usages"
+    )
+    action = models.CharField(max_length=32, default="add_to_canvas")
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Usage({self.asset_id} - {self.action})"
+
+
+class GeneratedAsset(models.Model):
+    STATUS_CHOICES = [
+        ("pending", "Pending"),
+        ("completed", "Completed"),
+        ("failed", "Failed"),
+    ]
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="generated_assets"
+    )
+    session_key = models.CharField(max_length=64, blank=True, db_index=True)
+    prompt = models.TextField()
+    style = models.CharField(max_length=60, blank=True, default="illustration")
+    image = models.ImageField(upload_to="design_assets/ai_generated/%Y/%m/", blank=True, null=True)
+    is_transparent = models.BooleanField(default=True)
+    provider = models.CharField(max_length=60, blank=True, default="inviteora-ai")
+    estimated_cost = models.DecimalField(max_digits=8, decimal_places=4, default=0)
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="completed")
+    error_message = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"AI Asset #{self.pk}: {self.prompt[:40]}"

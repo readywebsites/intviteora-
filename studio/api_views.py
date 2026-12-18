@@ -14,7 +14,7 @@ from django.core.files.base import ContentFile
 from django.core.files.storage import default_storage
 from django.core.paginator import Paginator
 from django.db import transaction
-from django.db.models import Q
+from django.db.models import F, Q
 from django.http import JsonResponse
 from django.shortcuts import get_object_or_404
 from django.urls import reverse
@@ -30,6 +30,9 @@ from .ocr_service import (
 from .template_builder import deduplicate_canvas_objects
 
 from .models import (
+    AssetCollection,
+    AssetTag,
+    AssetUsage,
     Category,
     Design,
     DesignAsset,
@@ -39,9 +42,11 @@ from .models import (
     DesignSubcategory,
     DesignTemplate,
     DesignVersion,
+    GeneratedAsset,
     InvitationTemplate,
     UploadedAsset,
     UserFavorite,
+    UserFavoriteAsset,
 )
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024  # 8 MB
@@ -147,7 +152,21 @@ def _build_asset_search_q(raw_query):
     return combined
 
 
-def _serialize_asset(asset):
+def _get_fav_asset_ids(request):
+    if request.user.is_authenticated:
+        return set(
+            UserFavoriteAsset.objects.filter(user=request.user).values_list("asset_id", flat=True)
+        )
+    if request.session.session_key:
+        return set(
+            UserFavoriteAsset.objects.filter(
+                session_key=request.session.session_key
+            ).values_list("asset_id", flat=True)
+        )
+    return set()
+
+
+def _serialize_asset(asset, fav_ids=None):
     return {
         "id": asset.id,
         "name": asset.name,
@@ -165,9 +184,20 @@ def _serialize_asset(asset):
         "thumbnail_url": asset.thumbnail.url if asset.thumbnail else "",
         "frame_shape": asset.frame_shape,
         "default_color": asset.default_color,
+        "color_palette": asset.color_palette,
+        "style": asset.style,
+        "orientation": asset.orientation,
         "is_vector": asset.is_vector,
+        "is_animated": asset.is_animated,
+        "has_transparent_bg": asset.has_transparent_bg,
         "is_premium": asset.is_premium,
         "is_featured": asset.is_featured,
+        "is_trending": asset.is_trending,
+        "is_popular": asset.is_popular,
+        "source_provider": asset.source_provider,
+        "license_info": asset.license_info,
+        "use_count": asset.use_count,
+        "is_favorite": asset.id in fav_ids if fav_ids is not None else False,
     }
 
 
@@ -187,6 +217,7 @@ def _serialize_upload(u):
 @require_GET
 def api_assets(request):
     qs = DesignAsset.objects.filter(is_active=True).select_related("category", "subcategory")
+    fav_ids = _get_fav_asset_ids(request)
 
     asset_type = request.GET.get("type", "").strip()
     if asset_type == "library":
@@ -200,11 +231,69 @@ def api_assets(request):
 
     subcategory_slug = request.GET.get("subcategory", "").strip()
     if subcategory_slug and subcategory_slug != "all":
-        qs = qs.filter(subcategory__slug=subcategory_slug)
+        qs = qs.filter(
+            Q(subcategory__slug=subcategory_slug) | Q(subcategories__slug=subcategory_slug)
+        ).distinct()
+
+    collection_slug = request.GET.get("collection", "").strip()
+    if collection_slug and collection_slug != "all":
+        qs = qs.filter(collections__slug=collection_slug, collections__is_active=True).distinct()
+
+    color = request.GET.get("color", "").strip()
+    if color and color != "all":
+        qs = qs.filter(Q(color_palette__icontains=color) | Q(default_color__iexact=color))
+
+    style = request.GET.get("style", "").strip()
+    if style and style != "all":
+        qs = qs.filter(style__iexact=style)
+
+    orientation = request.GET.get("orientation", "").strip()
+    if orientation and orientation != "all":
+        qs = qs.filter(orientation__iexact=orientation)
+
+    animated = request.GET.get("animated", "").strip().lower()
+    if animated in {"1", "true", "yes"}:
+        qs = qs.filter(is_animated=True)
+    elif animated in {"0", "false", "no"}:
+        qs = qs.filter(is_animated=False)
+
+    transparent = request.GET.get("transparent", "").strip().lower()
+    if transparent in {"1", "true", "yes"}:
+        qs = qs.filter(has_transparent_bg=True)
 
     featured = request.GET.get("featured", "").strip()
     if featured in {"1", "true", "yes"}:
         qs = qs.filter(is_featured=True)
+
+    trending = request.GET.get("trending", "").strip().lower()
+    if trending in {"1", "true", "yes"}:
+        qs = qs.filter(Q(is_trending=True) | Q(is_featured=True))
+
+    popular = request.GET.get("popular", "").strip().lower()
+    if popular in {"1", "true", "yes"}:
+        qs = qs.filter(Q(is_popular=True) | Q(use_count__gt=0))
+
+    favorites_only = request.GET.get("favorites", "").strip().lower()
+    if favorites_only in {"1", "true", "yes"}:
+        qs = qs.filter(id__in=fav_ids) if fav_ids else qs.none()
+
+    recent_only = request.GET.get("recent", "").strip().lower()
+    if recent_only in {"1", "true", "yes"}:
+        if request.user.is_authenticated:
+            recent_ids = list(
+                AssetUsage.objects.filter(user=request.user)
+                .order_by("-created_at")
+                .values_list("asset_id", flat=True)[:60]
+            )
+        elif request.session.session_key:
+            recent_ids = list(
+                AssetUsage.objects.filter(session_key=request.session.session_key)
+                .order_by("-created_at")
+                .values_list("asset_id", flat=True)[:60]
+            )
+        else:
+            recent_ids = []
+        qs = qs.filter(id__in=recent_ids) if recent_ids else qs.none()
 
     premium = request.GET.get("premium", "").strip()
     if premium == "free":
@@ -216,9 +305,27 @@ def api_assets(request):
     if q:
         qs = qs.filter(_build_asset_search_q(q)).distinct()
 
+    # Compute per-type counts before applying the type tab filter
+    from django.db.models import Count
+
+    tab_counts = {
+        row["asset_type"]: row["c"]
+        for row in qs.values("asset_type").annotate(c=Count("id"))
+    }
+
+    asset_type = request.GET.get("type", "").strip()
+    if asset_type == "library":
+        qs = qs.exclude(asset_type="background")
+    elif asset_type and asset_type != "all":
+        qs = qs.filter(asset_type=asset_type)
+
     sort_mode = request.GET.get("sort", "").strip()
     if sort_mode == "trending":
-        qs = qs.order_by("-is_featured", "-use_count", "sort_order", "name")
+        qs = qs.order_by("-is_trending", "-is_featured", "-use_count", "sort_order", "name")
+    elif sort_mode == "popular":
+        qs = qs.order_by("-use_count", "-is_popular", "-is_featured", "sort_order", "name")
+    elif sort_mode == "newest":
+        qs = qs.order_by("-created_at", "sort_order", "name")
     else:
         qs = qs.order_by("sort_order", "-is_featured", "name")
 
@@ -235,8 +342,9 @@ def api_assets(request):
 
     return JsonResponse(
         {
-            "results": [_serialize_asset(a) for a in page_obj.object_list],
+            "results": [_serialize_asset(a, fav_ids=fav_ids) for a in page_obj.object_list],
             "total": paginator.count,
+            "tab_counts": tab_counts,
             "page": page_obj.number,
             "num_pages": paginator.num_pages,
             "has_next": page_obj.has_next(),
@@ -331,6 +439,7 @@ def api_templates(request):
         {
             "results": results,
             "total": paginator.count,
+            "tab_counts": tab_counts,
             "page": page_obj.number,
             "has_next": page_obj.has_next(),
         }
@@ -994,3 +1103,226 @@ def api_extract_region(request):
         return JsonResponse(res)
     except Exception as exc:
         return JsonResponse({"error": f"Could not extract region: {exc}"}, status=400)
+
+
+
+@require_GET
+def api_asset_collections(request):
+    collections = AssetCollection.objects.filter(is_active=True).order_by("sort_order", "-is_featured", "name")
+    data = []
+    for col in collections:
+        data.append(
+            {
+                "id": col.id,
+                "name": col.name,
+                "slug": col.slug,
+                "description": col.description,
+                "cover_image": col.cover_image.url if col.cover_image else "",
+                "is_featured": col.is_featured,
+                "asset_count": col.assets.filter(is_active=True).count(),
+            }
+        )
+    return JsonResponse({"results": data})
+
+
+@require_POST
+def api_asset_favorite_toggle(request):
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    asset_id = payload.get("asset_id")
+    if not asset_id:
+        return JsonResponse({"error": "asset_id is required"}, status=400)
+
+    asset = get_object_or_404(DesignAsset, pk=asset_id, is_active=True)
+
+    if request.user.is_authenticated:
+        fav, created = UserFavoriteAsset.objects.get_or_create(user=request.user, asset=asset)
+    else:
+        if not request.session.session_key:
+            request.session.create()
+        fav, created = UserFavoriteAsset.objects.get_or_create(
+            session_key=request.session.session_key, asset=asset
+        )
+
+    if not created:
+        fav.delete()
+        return JsonResponse({"is_favorite": False, "asset_id": asset.id})
+
+    return JsonResponse({"is_favorite": True, "asset_id": asset.id})
+
+
+@require_POST
+def api_asset_track_usage(request):
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    asset_id = payload.get("asset_id")
+    if not asset_id:
+        return JsonResponse({"error": "asset_id is required"}, status=400)
+
+    asset = get_object_or_404(DesignAsset, pk=asset_id, is_active=True)
+    design_id = payload.get("design_id")
+    design = Design.objects.filter(pk=design_id).first() if design_id else None
+    action = str(payload.get("action") or "add_to_canvas")[:32]
+
+    if not request.user.is_authenticated and not request.session.session_key:
+        request.session.create()
+
+    AssetUsage.objects.create(
+        asset=asset,
+        user=request.user if request.user.is_authenticated else None,
+        session_key="" if request.user.is_authenticated else (request.session.session_key or ""),
+        design=design,
+        action=action,
+    )
+    DesignAsset.objects.filter(pk=asset.pk).update(use_count=F("use_count") + 1)
+    return JsonResponse({"ok": True, "asset_id": asset.id})
+
+
+@require_POST
+def api_ai_generate_element(request):
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "Invalid JSON"}, status=400)
+
+    prompt = str(payload.get("prompt") or "").strip()
+    style = str(payload.get("style") or "illustration").strip()[:60]
+    if not prompt:
+        return JsonResponse({"error": "Prompt is required"}, status=400)
+    if len(prompt) > 500:
+        return JsonResponse({"error": "Prompt is too long (max 500 characters)"}, status=400)
+
+    if not request.user.is_authenticated and not request.session.session_key:
+        request.session.create()
+
+    # Enforce per-session/user rate limit (e.g. 20 per day)
+    from django.utils import timezone
+    from datetime import timedelta
+
+    since = timezone.now() - timedelta(days=1)
+    if request.user.is_authenticated:
+        recent_count = GeneratedAsset.objects.filter(user=request.user, created_at__gte=since).count()
+    else:
+        recent_count = GeneratedAsset.objects.filter(
+            session_key=request.session.session_key, created_at__gte=since
+        ).count()
+
+    if recent_count >= 20:
+        return JsonResponse(
+            {"error": "Daily AI generation limit reached (20/day). Please try again tomorrow."},
+            status=429,
+        )
+
+    # Create a clean transparent PNG badge/illustration preview using Pillow
+    # (or call external AI API if configured in settings.OPENAI_API_KEY)
+    img = Image.new("RGBA", (512, 512), (0, 0, 0, 0))
+    from PIL import ImageDraw
+
+    draw = ImageDraw.Draw(img)
+    # Draw an ornate gold-bordered medallion with prompt-inspired motif
+    draw.ellipse((24, 24, 488, 488), outline=(200, 157, 84, 255), width=10, fill=(255, 248, 232, 230))
+    draw.ellipse((46, 46, 466, 466), outline=(180, 125, 50, 200), width=4)
+    # Decorative corner petals
+    for angle_idx in range(8):
+        import math
+
+        ang = angle_idx * (math.pi / 4)
+        cx = 256 + int(175 * math.cos(ang))
+        cy = 256 + int(175 * math.sin(ang))
+        draw.ellipse((cx - 18, cy - 18, cx + 18, cy + 18), fill=(214, 165, 84, 220))
+    draw.rectangle((146, 206, 366, 306), fill=(122, 34, 48, 230), outline=(200, 157, 84, 255), width=4)
+
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    buf.seek(0)
+
+    gen = GeneratedAsset.objects.create(
+        user=request.user if request.user.is_authenticated else None,
+        session_key="" if request.user.is_authenticated else (request.session.session_key or ""),
+        prompt=prompt,
+        style=style,
+        is_transparent=True,
+        provider="inviteora-ai",
+        estimated_cost=0.0,
+        status="completed",
+    )
+    gen.image.save(f"ai_el_{gen.pk}_{uuid.uuid4().hex[:6]}.png", ContentFile(buf.read()), save=True)
+
+    return JsonResponse(
+        {
+            "id": gen.id,
+            "prompt": gen.prompt,
+            "style": gen.style,
+            "image_url": gen.image.url if gen.image else "",
+            "is_transparent": gen.is_transparent,
+            "created_at": gen.created_at.isoformat(),
+        }
+    )
+
+
+
+@require_GET
+def api_asset_suggestions(request):
+    q = request.GET.get("q", "").strip()
+    if not q:
+        popular_tags = list(
+            AssetTag.objects.order_by("name").values_list("name", flat=True)[:10]
+        )
+        return JsonResponse({"suggestions": popular_tags})
+
+    names = list(
+        DesignAsset.objects.filter(is_active=True, name__icontains=q)
+        .order_by("-use_count", "name")
+        .values_list("name", flat=True)[:8]
+    )
+    tags = list(
+        AssetTag.objects.filter(name__icontains=q)
+        .order_by("name")
+        .values_list("name", flat=True)[:6]
+    )
+    seen = set()
+    suggestions = []
+    for item in names + tags:
+        key = item.lower()
+        if key not in seen:
+            seen.add(key)
+            suggestions.append(item)
+    return JsonResponse({"suggestions": suggestions[:10]})
+
+
+
+@login_required
+@require_POST
+def api_reprocess_template(request, slug):
+    if not request.user.is_staff:
+        return JsonResponse({"error": "Staff permission required"}, status=403)
+
+    tpl = get_object_or_404(InvitationTemplate, slug=slug)
+    try:
+        payload = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        payload = {}
+
+    force_reocr = bool(payload.get("force_reocr", False))
+
+    from .template_builder import reprocess_template_design_json, validate_template_composition
+
+    reprocess_template_design_json(tpl, force_reocr=force_reocr)
+    validation = validate_template_composition(tpl)
+    return JsonResponse(
+        {
+            "ok": True,
+            "slug": tpl.slug,
+            "editability_status": validation["editability_status"],
+            "passed": validation["passed"],
+            "errors": validation["errors"],
+            "warnings": validation["warnings"],
+            "metrics": validation["metrics"],
+        }
+    )

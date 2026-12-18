@@ -219,8 +219,48 @@
       <!-- 3. SEARCHABLE ELEMENTS PANEL -->
       <div class="cs-panel" data-panel="elements" hidden>
         <div class="cs-search-wrap cs-search-clearable">
-          <input id="cs-el-search" type="search" placeholder="Search elements...">
+          <input id="cs-el-search" type="search" list="cs-el-suggestions" placeholder="Search elements (Rose, Mandap, ફૂલ, गणेश)...">
+          <datalist id="cs-el-suggestions"></datalist>
           <button type="button" id="cs-el-clear" class="cs-search-clear" title="Clear search" aria-label="Clear search" hidden>&times;</button>
+        </div>
+
+        <div class="cs-quick-tags cs-el-type-tabs" id="cs-el-type-tabs">
+          <button type="button" class="active" data-type="library">All</button>
+          <button type="button" data-type="graphic" hidden>Graphics</button>
+          <button type="button" data-type="photo" hidden>Photos</button>
+          <button type="button" data-type="sticker" hidden>Stickers</button>
+          <button type="button" data-type="frame" hidden>Frames</button>
+          <button type="button" data-type="shape" hidden>Shapes</button>
+          <button type="button" data-type="illustration" hidden>Illustrations</button>
+          <button type="button" data-type="3d" hidden>3D</button>
+          <button type="button" data-type="background" hidden>Backgrounds</button>
+          <button type="button" data-type="pattern" hidden>Patterns</button>
+          <button type="button" data-type="video" hidden>Videos</button>
+          <button type="button" data-type="audio" hidden>Audio</button>
+        </div>
+
+        <div class="cs-quick-tags cs-el-tabs" id="cs-el-mode-tabs">
+          <button type="button" class="active" data-mode="all">All</button>
+          <button type="button" data-mode="trending">Trending</button>
+          <button type="button" data-mode="popular">Popular</button>
+          <button type="button" data-mode="recent">Recent</button>
+          <button type="button" data-mode="favorites">Saved</button>
+          <button type="button" data-mode="collections">Collections</button>
+        </div>
+
+        <div class="cs-ai-box" id="cs-ai-gen-box">
+          <div class="cs-subhead-row">
+            <span class="cs-subhead">✨ GENERATE ELEMENT WITH AI</span>
+          </div>
+          <div class="cs-ai-row">
+            <input id="cs-ai-prompt" type="text" placeholder="e.g. Royal Indian wedding elephant..." maxlength="300">
+            <button type="button" id="cs-ai-btn" class="cs-btn cs-btn-primary">Generate</button>
+          </div>
+          <div id="cs-ai-status" class="cs-hint" hidden></div>
+          <div id="cs-ai-preview-wrap" class="cs-ai-preview" hidden>
+            <img id="cs-ai-preview-img" src="" alt="AI Generated Element">
+            <button type="button" id="cs-ai-add-btn" class="cs-btn cs-btn-outline full">Add to Canvas</button>
+          </div>
         </div>
 
         <div class="cs-subhead">POPULAR SEARCHES</div>
@@ -249,6 +289,38 @@
             <option value="all">Free &amp; Pro</option>
             <option value="free">Free Only</option>
             <option value="premium">Premium</option>
+          </select>
+        </div>
+        <div class="cs-row-3 cs-el-filters">
+          <select id="cs-el-sort" class="cs-select" aria-label="Sort elements">
+            <option value="relevant">Relevant</option>
+            <option value="popular">Popular</option>
+            <option value="trending">Trending</option>
+            <option value="newest">Newest</option>
+          </select>
+          <select id="cs-el-style" class="cs-select" aria-label="Filter by style">
+            <option value="all">All Styles</option>
+            <option value="watercolor">Watercolor</option>
+            <option value="royal">Royal</option>
+            <option value="minimal">Minimal</option>
+            <option value="3d">3D</option>
+            <option value="flat">Flat</option>
+            <option value="vintage">Vintage</option>
+          </select>
+          <select id="cs-el-color" class="cs-select" aria-label="Filter by color">
+            <option value="all">All Colors</option>
+            <option value="gold">Gold</option>
+            <option value="red">Red</option>
+            <option value="yellow">Yellow</option>
+            <option value="green">Green</option>
+            <option value="pink">Pink</option>
+            <option value="pastel">Pastel</option>
+          </select>
+        </div>
+        <div id="cs-el-collection-wrap" hidden>
+          <div class="cs-subhead">CURATED COLLECTIONS</div>
+          <select id="cs-el-collection" class="cs-select" aria-label="Filter by collection">
+            <option value="all">All Collections</option>
           </select>
         </div>
         <div class="cs-quick-tags cs-cat-pills" id="cs-el-tags">

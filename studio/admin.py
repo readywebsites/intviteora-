@@ -36,7 +36,9 @@ from .admin_views import (
 from .api_views import _sanitize_svg
 from .category_detector import detect_template_category
 from .models import (
+    AssetCollection,
     AssetTag,
+    AssetUsage,
     Category,
     Design,
     DesignAsset,
@@ -46,8 +48,10 @@ from .models import (
     DesignSubcategory,
     DesignTemplate,
     DesignVersion,
+    GeneratedAsset,
     Invitation,
     InvitationTemplate,
+    UserFavoriteAsset,
     UploadedAsset,
     UserFavorite,
     VideoAsset,
@@ -1779,3 +1783,33 @@ if not getattr(admin.site, "_inviteora_customized", False):
     admin.site.get_urls = _inviteora_get_urls
     admin.site.index = _inviteora_index
     admin.site.get_app_list = _inviteora_get_app_list
+
+
+
+@admin.register(AssetCollection)
+class AssetCollectionAdmin(admin.ModelAdmin):
+    list_display = ("name", "slug", "is_featured", "is_active", "sort_order", "created_at")
+    list_filter = ("is_featured", "is_active")
+    search_fields = ("name", "description")
+    prepopulated_fields = {"slug": ("name",)}
+    filter_horizontal = ("assets",)
+
+
+@admin.register(UserFavoriteAsset)
+class UserFavoriteAssetAdmin(admin.ModelAdmin):
+    list_display = ("asset", "user", "session_key", "created_at")
+    search_fields = ("asset__name", "session_key")
+
+
+@admin.register(AssetUsage)
+class AssetUsageAdmin(admin.ModelAdmin):
+    list_display = ("asset", "user", "action", "created_at")
+    list_filter = ("action",)
+    search_fields = ("asset__name",)
+
+
+@admin.register(GeneratedAsset)
+class GeneratedAssetAdmin(admin.ModelAdmin):
+    list_display = ("id", "prompt", "style", "provider", "status", "estimated_cost", "created_at")
+    list_filter = ("status", "style", "provider")
+    search_fields = ("prompt",)

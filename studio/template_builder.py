@@ -1614,8 +1614,18 @@ def validate_template_composition(tpl):
             warnings.append(f"Duplicate overlapping text layer detected: '{sig[0][:28]}'.")
         seen_texts.add(sig)
 
+    if errors:
+        editability_status = "Failed Processing"
+    elif len(text_objs) == 0 or any("Duplicate" in w for w in warnings):
+        editability_status = "Requires Manual Review"
+    elif warnings:
+        editability_status = "Partially Editable"
+    else:
+        editability_status = "Fully Editable"
+
     return {
         "passed": len(errors) == 0,
+        "editability_status": editability_status,
         "errors": errors,
         "warnings": warnings,
         "metrics": {

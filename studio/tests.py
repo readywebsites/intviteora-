@@ -3260,3 +3260,137 @@ class Template55OverlapAndEditabilityFixTests(TestCase):
 
 
 
+
+
+
+class ElementsLibraryAPITestCase(TestCase):
+    def setUp(self):
+        from .models import AssetCollection, AssetTag, DesignAsset, DesignCategory
+
+        self.cat = DesignCategory.objects.create(name="Floral Elements", slug="floral-elements")
+        self.tag = AssetTag.objects.create(name="Rose", slug="rose")
+        self.asset = DesignAsset.objects.create(
+            name="Red Rose Graphic",
+            category=self.cat,
+            asset_type="graphic",
+            tags_text="rose, flower, red",
+            color_palette="red",
+            style="watercolor",
+            is_trending=True,
+            is_popular=True,
+        )
+        self.asset.tags.add(self.tag)
+        self.collection = AssetCollection.objects.create(name="Pastel Floral Collection", is_featured=True)
+        self.collection.assets.add(self.asset)
+
+    def test_api_assets_tab_counts_and_filters(self):
+        resp = self.client.get("/api/assets/?q=Rose&style=watercolor&color=red")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(data["total"], 1)
+        self.assertEqual(data["tab_counts"].get("graphic"), 1)
+
+    def test_api_asset_collections(self):
+        resp = self.client.get("/api/assets/collections/")
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertEqual(len(data["results"]), 1)
+        self.assertEqual(data["results"][0]["asset_count"], 1)
+
+    def test_api_asset_favorite_and_usage(self):
+        resp = self.client.post(
+            "/api/assets/favorite/",
+            data='{"asset_id": %d}' % self.asset.id,
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        self.assertTrue(resp.json()["is_favorite"])
+
+        resp_use = self.client.post(
+            "/api/assets/usage/",
+            data='{"asset_id": %d, "action": "add_to_canvas"}' % self.asset.id,
+            content_type="application/json",
+        )
+        self.assertEqual(resp_use.status_code, 200)
+        self.asset.refresh_from_db()
+        self.assertEqual(self.asset.use_count, 1)
+
+    def test_api_asset_suggestions(self):
+        resp = self.client.get("/api/assets/suggestions/?q=Ro")
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn("Red Rose Graphic", resp.json()["suggestions"])
+
+    def test_api_ai_generate_element(self):
+        resp = self.client.post(
+            "/api/ai/generate-element/",
+            data='{"prompt": "Royal golden lotus", "style": "royal"}',
+            content_type="application/json",
+        )
+        self.assertEqual(resp.status_code, 200)
+        data = resp.json()
+        self.assertTrue(data["image_url"].endswith(".png"))
+        self.assertTrue(data["is_transparent"])
+
+
+
+class UniversalTemplatePipelineTestCase(TestCase):
+    def setUp(self):
+        from django.contrib.auth import get_user_model
+        from .models import Category, InvitationTemplate
+
+        User = get_user_model()
+        self.staff = User.objects.create_user(username="staff_tester", password="pw", is_staff=True)
+        self.cat = Category.objects.create(name="Wedding", slug="wedding")
+        self.tpl = InvitationTemplate.objects.create(
+            title="Test Editable Card",
+            slug="test-editable-card",
+            category=self.cat,
+            canvas_width=800,
+            canvas_height=1200,
+            theme_color="#fbf6ee",
+            canvas_json={
+                "background": "#fbf6ee",
+                "objects": [
+                    {"type": "textbox", "text": "Rahul Weds Priya", "left": 100, "top": 200, "width": 400},
+                ],
+            },
+        )
+
+    def test_validate_template_composition_statuses(self):
+        from .template_builder import validate_template_composition
+
+        res = validate_template_composition(self.tpl)
+        self.assertTrue(res["passed"])
+        self.assertEqual(res["editability_status"], "Fully Editable")
+
+        # No text layers (only shape) -> Requires Manual Review
+        self.tpl.canvas_json = {
+            "background": "#fbf6ee",
+            "objects": [{"type": "rect", "left": 0, "top": 0, "width": 100, "height": 100}],
+        }
+        res_empty = validate_template_composition(self.tpl)
+        self.assertEqual(res_empty["editability_status"], "Requires Manual Review")
+
+        # Invalid dimensions -> Failed Processing
+        self.tpl.canvas_width = 0
+        res_fail = validate_template_composition(self.tpl)
+        self.assertFalse(res_fail["passed"])
+        self.assertEqual(res_fail["editability_status"], "Failed Processing")
+
+    def test_api_reprocess_template_requires_staff(self):
+        resp = self.client.post(f"/api/templates/{self.tpl.slug}/reprocess/")
+        self.assertIn(resp.status_code, (302, 403))
+
+        self.client.force_login(self.staff)
+        resp_ok = self.client.post(
+            f"/api/templates/{self.tpl.slug}/reprocess/",
+            data='{"force_reocr": false}',
+            content_type="application/json",
+        )
+        self.assertEqual(resp_ok.status_code, 200)
+        data = resp_ok.json()
+        self.assertTrue(data["ok"])
+        self.assertIn(
+            data["editability_status"],
+            {"Fully Editable", "Partially Editable", "Requires Manual Review", "Failed Processing"},
+        )
