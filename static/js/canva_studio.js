@@ -2627,10 +2627,37 @@
       : `<img loading="lazy" src="${asset.thumbnail_url || asset.file_url}" alt="${asset.name}">`;
     tile.innerHTML = `
       ${asset.is_premium ? '<span class="cs-pro-pill">PRO</span>' : ""}
+      <button type="button" class="cs-asset-fav-btn ${asset.is_favorite ? "active" : ""}" title="Save to Favorites" aria-label="Save to Favorites">&#9829;</button>
       ${thumbHtml}
       <small>${asset.name}</small>
     `;
-    bindTileDragAndClick(tile, { kind: "asset", asset }, () => addSvgAssetToCanvas(asset));
+    const favBtn = tile.querySelector(".cs-asset-fav-btn");
+    favBtn?.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      try {
+        const csrf = document.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
+        const r = await fetch("/api/assets/favorite/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+          body: JSON.stringify({ asset_id: asset.id }),
+        });
+        if (r.ok) {
+          const d = await r.json();
+          favBtn.classList.toggle("active", Boolean(d.is_favorite));
+        }
+      } catch (_) {}
+    });
+    bindTileDragAndClick(tile, { kind: "asset", asset }, () => {
+      addSvgAssetToCanvas(asset);
+      if (asset.id) {
+        const csrf = document.querySelector("[name=csrfmiddlewaretoken]")?.value || "";
+        fetch("/api/assets/usage/", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-CSRFToken": csrf },
+          body: JSON.stringify({ asset_id: asset.id, action: "add_to_canvas" }),
+        }).catch(() => {});
+      }
+    });
     return tile;
   }
 
