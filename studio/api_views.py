@@ -136,6 +136,8 @@ MULTILINGUAL_SYNONYMS = {
     "border": ["border", "frame", "divider", "corner", "ornament", "बॉर्डर", "બોર્ડર"],
     "frame": ["frame", "border", "arch", "oval", "circle", "mandala", "फ्रेम", "ફ્રેમ"],
     "tree": ["tree", "trees", "leaf", "leaves", "nature", "botanical", "पेड़", "ઝાડ"],
+    "ઝાડ": ["tree", "trees", "leaf", "leaves", "nature", "botanical", "ઝાડ", "पेड़"],
+    "पेड़": ["tree", "trees", "leaf", "leaves", "nature", "botanical", "पेड़", "ઝાડ"],
     "car": ["car", "wedding car", "vehicle", "doli", "palki", "कार", "કાર"],
     "nature": ["nature", "tree", "leaf", "flower", "mountain", "ocean", "sky", "cloud", "प्रकृति", "કુદરત"],
     "cartoon": ["cartoon", "cute", "kids", "illustration", "character"],

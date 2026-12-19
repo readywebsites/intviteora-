@@ -2849,6 +2849,12 @@
     const activeType = document.querySelector("#cs-el-type-tabs button.active")?.dataset.type || "library";
     const url = `/api/assets/?type=${encodeURIComponent(activeType)}&q=${encodeURIComponent(q)}&category=${encodeURIComponent(cat)}&subcategory=${encodeURIComponent(subcat)}&premium=${encodeURIComponent(prem)}&sort=${encodeURIComponent(sort)}&style=${encodeURIComponent(style)}&color=${encodeURIComponent(color)}&collection=${encodeURIComponent(collection)}${modeParams}&page=${elPage}&per_page=24`;
     const resp = await fetch(url);
+    if (!resp.ok) {
+      if (seq === elRequestSeq && reset) {
+        grid.innerHTML = '<p class="cs-hint" style="grid-column:1/-1">Could not load elements. Please try again.</p>';
+      }
+      return;
+    }
     const data = await resp.json();
     if (seq !== elRequestSeq) return;
 
